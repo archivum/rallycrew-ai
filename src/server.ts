@@ -1,0 +1,25 @@
+import Fastify, { type FastifyServerOptions } from 'fastify';
+import formbody from '@fastify/formbody';
+import { twilioRoutes, type TwilioRouteDeps } from './routes/twilio.js';
+
+export interface ServerDeps extends TwilioRouteDeps {
+  healthCheck: () => Promise<void>;
+}
+
+export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions = {}) {
+  const app = Fastify({ logger: true, trustProxy: true, ...opts });
+  await app.register(formbody);
+
+  app.get('/health', async (_req, reply) => {
+    try {
+      await deps.healthCheck();
+      return { ok: true };
+    } catch (err) {
+      app.log.error({ client_id: null, err }, 'health check failed');
+      return reply.code(503).send({ ok: false });
+    }
+  });
+
+  await app.register(twilioRoutes, deps);
+  return app;
+}

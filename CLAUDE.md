@@ -1,0 +1,80 @@
+# Rally Crew AI Platform
+
+Rally Crew AI (rallycrew.ai) builds custom AI agents for small businesses. It's operated by Archivum Multimedia Inc. (Ontario, Canada). Agents talk to a client's tenants, guests, customers and staff over SMS, WhatsApp and email, and keep the owner in the loop through approval texts.
+
+This repo is the multi-tenant platform that runs every client's agents.
+
+## Stack
+- TypeScript (Node 22), Fastify
+- Postgres (Railway), plain SQL migrations in `db/migrations/`
+- Anthropic SDK (`@anthropic-ai/sdk`). The model is set by the `ANTHROPIC_MODEL` env var.
+- Twilio for SMS and WhatsApp (one parent account, one subaccount per client)
+- Cloudflare Email Routing (inbound, through a Worker that POSTs to us) and Cloudflare Email Sending (outbound)
+- Deployed on Railway from GitHub `main`
+
+## Rules
+- Never commit secrets. All keys come from env vars (see `.env.example`).
+- Every row and every log line carries a `client_id`. Data isolation is enforced in queries (and with Postgres RLS later).
+- Agents are config, not code: a few templates times many configurations. Never fork code per client.
+- Every channel sits behind one interface: `sendMessage({ channel, to, body })`. Swapping a provider means swapping one adapter.
+- Every outbound action is written to an `audit_log` table.
+- Anything involving money, damage, refunds, legal matters or complaints is escalated to a human and never answered by the agent.
+- Quiet hours for outbound messages to end users: 9pm to 8am in the client's timezone.
+- Validate Twilio webhook signatures and the shared secret on the email webhook.
+
+## Naming convention
+`{client-slug}.{agent-slug}`, for example `lechi.pm`, `clearpath.invoicing`, `firmname.intake`. Use it for Twilio subaccounts and number labels, email addresses (`lechi.pm@agents.rallycrew.ai`), DB slugs, log tags and Anthropic request metadata.
+
+## Data model (db/migrations/001_init.sql)
+- `clients`: id, slug, legal_name, timezone, status
+- `people`: id, name, phone, email (one person can belong to many clients)
+- `client_people`: client_id, person_id, role (`owner`, `approver`, `staff`, `tenant`, `guest`, `worker`, `customer`), metadata jsonb
+- `agents`: id, client_id, slug, template (`property_manager`, `invoicing`, `intake`), config jsonb (rules, tone, escalation list), knowledge text, status
+- `channels`: id, agent_id, type (`sms`, `whatsapp`, `email`), address (E.164 number or email), provider, provider_ref
+- `connections`: id, client_id, provider (`ownerrez`, `hospitable`, `quickbooks`, `gmail_forward`), encrypted_credentials, status
+- `conversations`: id, agent_id, channel_id, counterpart (phone or email), person_id nullable, last_message_at
+- `messages`: id, conversation_id, direction (`in`, `out`), body, provider_message_id, created_at
+- `approvals`: id, agent_id, approver_person_id, code (short, e.g. `A7`), action_type, payload jsonb, status (`pending`, `approved`, `rejected`, `expired`), created_at, decided_at
+- `audit_log`: id, client_id, agent_id, action, detail jsonb, created_at
+
+## Agent loop
+1. An inbound message arrives (Twilio webhook or email webhook).
+2. Look up the channel by its `To` address, which gives the agent and the client.
+3. If the sender is an approver with pending approvals and the message matches `YES <code>`, `NO <code>` or `EDIT <code> <text>`, handle the approval and stop.
+4. Load or create the conversation, then load the last ~20 messages and the agent config and knowledge.
+5. Call Claude with a system prompt built from the template, config and knowledge. Tools:
+   - `reply(text)`: answer the sender on the same channel
+   - `escalate_to_owner(summary)`: text the owner, and tell the sender a person will follow up
+   - `request_approval(action_type, summary, payload)`: create an approval and text the approver: "A7: <summary>. Reply YES A7 / NO A7 / EDIT A7 <changes>"
+   - `send_message(channel, to, body)`: only for approved actions or the agent's own outbound workflows
+6. Execute tool calls, store messages, write the audit log.
+
+## Milestones (build in order and stop after each for review)
+1. **SMS echo:** Fastify server, `/health`, `/webhooks/twilio/sms` (signature validated), migrations runner, seed script. Texting the test number gets an echo back. Deploy to Railway.
+2. **Agent reply:** replace the echo with the agent loop using `reply` and `escalate_to_owner`. Seed a demo agent `lechi.pm` (Le Chi Property Manager) with sample knowledge.
+3. **Approvals:** `request_approval` plus the YES/NO/EDIT parsing, with expiry after 48h.
+4. **Email channel:** `/webhooks/email` (shared secret) and a Cloudflare Worker in `workers/email/` that forwards parsed mail. Outbound email adapter.
+5. **Utility bill pipeline (lechi.pm):** Enbridge/Alectra bill emails forwarded in, then extract the total, split 50/50, draft emails to both Bold St tenants, request approval from Michael, and send on YES. Flag a bill that hasn't arrived by its usual date.
+6. **WhatsApp adapter** (Twilio), using the same number as SMS.
+7. **Invoicing agent (clearpath.invoicing):** QuickBooks OAuth, comparable-job pricing suggestions, Bez approval queue.
+
+## Env vars (.env.example)
+```
+DATABASE_URL=
+PORT=3000
+PUBLIC_BASE_URL=            # e.g. https://rallycrew-platform.up.railway.app
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=claude-sonnet-5-5
+TWILIO_ACCOUNT_SID=
+TWILIO_AUTH_TOKEN=
+EMAIL_WEBHOOK_SECRET=
+SEED_TEST_NUMBER=           # Twilio test number, E.164
+SEED_OWNER_PHONE=           # Jan's cell, E.164 (acts as owner/approver in demo)
+```
+
+## Commands
+- `npm run dev`: local server with tsx watch
+- `npm run migrate`: apply SQL migrations
+- `npm run seed`: create the demo client, agent and channel
+- `npm run build && npm start`: production
+- `npm test`: unit tests (approval parsing, routing)

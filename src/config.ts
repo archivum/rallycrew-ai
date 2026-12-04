@@ -1,0 +1,24 @@
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required env var ${name}`);
+  return value;
+}
+
+export interface Config {
+  port: number;
+  databaseUrl: string;
+  publicBaseUrl: string;
+  twilioAccountSid: string;
+  twilioAuthToken: string;
+}
+
+export function loadConfig(): Config {
+  return {
+    port: Number(process.env.PORT ?? 3000),
+    databaseUrl: required('DATABASE_URL'),
+    // Twilio signs the public URL it called, not the internal one Railway forwards to.
+    publicBaseUrl: required('PUBLIC_BASE_URL').replace(/\/+$/, ''),
+    twilioAccountSid: required('TWILIO_ACCOUNT_SID'),
+    twilioAuthToken: required('TWILIO_AUTH_TOKEN'),
+  };
+}

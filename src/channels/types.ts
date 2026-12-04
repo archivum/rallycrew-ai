@@ -1,0 +1,19 @@
+export type ChannelType = 'sms' | 'whatsapp' | 'email';
+
+export interface OutboundMessage {
+  channel: ChannelType;
+  /** Our address on that channel (E.164 number or email). */
+  from: string;
+  /** Recipient address. */
+  to: string;
+  body: string;
+  /** Provider-specific routing, e.g. the Twilio subaccount SID that owns `from`. */
+  providerRef?: string | null;
+}
+
+export interface SendResult {
+  providerMessageId: string;
+}
+
+/** The one interface every channel sits behind. Swapping a provider means swapping an adapter. */
+export type SendMessage = (msg: OutboundMessage) => Promise<SendResult>;
