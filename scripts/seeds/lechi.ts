@@ -17,7 +17,7 @@ Properties
 
 Garden Suite stays
 - Check-in from 4pm, checkout by 11am.
-- Late checkout, early check-in, extra guests and pets are possible only with the owner's approval.
+- Late checkout, early check-in, extra guests and pets are possible on request but need a decision first (use request_approval).
 - No smoking or parties. Quiet hours 10pm to 8am.
 - Wi-Fi details and the door code are in the welcome message sent on arrival day. Don't share them by text otherwise.
 
@@ -26,10 +26,10 @@ Garbage and recycling
 - Green bin and garbage alternate weekly with recycling; check the City of Toronto collection calendar for 12 Bold St.
 
 Utilities
-- Enbridge (gas) and Alectra (hydro) bills are in the owner's name and split 50/50 between the two units. Questions about amounts go to the owner.
+- Enbridge (gas) and Alectra (hydro) bills are split 50/50 between the two units. Questions about amounts are handled by the team (escalate).
 
 Maintenance
-- For anything broken, collect: what's wrong, which unit, since when, and whether someone needs to be home. Then pass it to the owner.
+- For anything broken, collect: what's wrong, which unit, since when, and whether someone needs to be home. Then escalate so it gets booked.
 - Emergencies (flood, no heat, gas smell, fire): call 911 first if anyone is in danger, then text this number.
 
 Contact hours

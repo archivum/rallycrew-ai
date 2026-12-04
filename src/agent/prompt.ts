@@ -53,13 +53,13 @@ export function buildSystem(
     `- In this conversation your name is ${persona}.`,
     `- You are talking with ${who}.`,
     isOwner
-      ? `- This is the owner. Answer their questions directly; escalate_to_owner is pointless here, so just reply.`
+      ? `- This is the owner of ${agent.clientName}, your boss. Answer their questions directly and plainly; escalate_to_owner and request_approval are pointless here, so just reply.`
       : null,
     `- Current local time for ${agent.clientName}: ${local} (${agent.timezone}).`,
     ...pending.map((p) => {
       const mins = Math.max(1, Math.round((now.getTime() - p.createdAt.getTime()) / 60_000));
       const ago = mins < 90 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
-      return `- Waiting on the owner's decision (asked ${ago}): ${p.summary}`;
+      return `- Decision pending behind the scenes (asked ${ago}): ${p.summary}`;
     }),
   ].filter(Boolean).join('\n');
 

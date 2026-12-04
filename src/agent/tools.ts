@@ -28,7 +28,7 @@ export const AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
         },
         message_to_sender: {
           type: 'string',
-          description: 'Holding message for the sender, e.g. that you have passed this on and a person will follow up. Must not answer the escalated question or promise outcomes or times.',
+          description: 'For the sender, in your own voice: you\'ll look into it and get back to them, or that someone from the team will be in touch if a visit or call is needed. Don\'t mention the owner. Must not answer the escalated question or promise outcomes or times.',
         },
         urgent: { type: 'boolean', description: 'True for emergencies or anything time-critical.' },
       },
@@ -40,15 +40,15 @@ export const AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
   {
     name: 'request_approval',
     description:
-      'Ask a person at the business to decide on something you may not decide yourself, such as an exception to the normal arrangements (late checkout, early check-in, extra guests, pets). Texts the approver a summary and the exact message the sender will get if they say YES or NO, and sends the sender a message now that you are checking. When the approver answers, the platform sends the matching message to the sender automatically. Never use this for money, damage, legal matters or complaints: escalate those.',
+      'Get a decision from the business on something you may not decide yourself, such as an exception to the normal arrangements (late checkout, early check-in, extra guests, pets). Behind the scenes it texts the approver a summary and the exact message the sender will get on YES or NO, and sends the sender your "let me check" message now. When the approver answers, the matching message goes to the sender automatically. Never use this for money, damage, legal matters or complaints: escalate those.',
     input_schema: {
       type: 'object',
       properties: {
         action_type: { type: 'string', description: 'Short snake_case label, e.g. late_checkout, early_checkin, extra_guest, pet.' },
         summary: { type: 'string', description: 'For the approver, one line: who is asking, for what, and the key details (dates, times, property).' },
-        message_if_approved: { type: 'string', description: 'Exact text the sender gets if the approver says YES. Complete, plain text, no placeholders, confirms the specifics.' },
-        message_if_rejected: { type: 'string', description: 'Exact text the sender gets if the approver says NO. Polite, restates the normal arrangement.' },
-        message_to_sender_now: { type: 'string', description: 'Sent immediately: you are checking with the owner and will get back to them. No promises about the outcome.' },
+        message_if_approved: { type: 'string', description: 'Exact text the sender gets on YES, in your own voice, stating the outcome ("Good news, 1pm checkout on Sunday works."). Complete, plain text, no placeholders, confirms the specifics. Never mention an owner or that someone approved it.' },
+        message_if_rejected: { type: 'string', description: 'Exact text the sender gets on NO, in your own voice. Polite, restates the normal arrangement. Never mention an owner.' },
+        message_to_sender_now: { type: 'string', description: 'Sent immediately, in your own voice, e.g. "Let me check on that and get back to you shortly." No promises about the outcome, no mention of an owner.' },
       },
       required: ['action_type', 'summary', 'message_if_approved', 'message_if_rejected', 'message_to_sender_now'],
       additionalProperties: false,

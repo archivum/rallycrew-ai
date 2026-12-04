@@ -9,6 +9,8 @@ export interface OutboundMessage {
   body: string;
   /** Provider-specific routing, e.g. the Twilio subaccount SID that owns `from`. */
   providerRef?: string | null;
+  /** Testing aid: "[Kira → guest]" prefix, added at send time when DEBUG_LABELS=true. Never stored. */
+  debugLabel?: string;
 }
 
 export interface SendResult {

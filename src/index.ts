@@ -2,7 +2,7 @@ import pg from 'pg';
 import { loadConfig } from './config.js';
 import { buildServer } from './server.js';
 import { createPgStore } from './store/pg.js';
-import { createSendMessage } from './channels/index.js';
+import { createSendMessage, withDebugLabels } from './channels/index.js';
 import { createTwilioSender } from './channels/twilio.js';
 import { createAuthTokenResolver } from './twilio/signature.js';
 import Anthropic from '@anthropic-ai/sdk';
@@ -15,7 +15,10 @@ const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
 const store = createPgStore(pool);
-const sendMessage = createSendMessage({ sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken) });
+const sendMessage = withDebugLabels(
+  createSendMessage({ sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken) }),
+  process.env.DEBUG_LABELS === 'true',
+);
 const anthropic = new Anthropic({ timeout: 60_000 });
 const agentDeps = {
   store,

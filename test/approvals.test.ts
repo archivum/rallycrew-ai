@@ -185,7 +185,7 @@ test('Kira knows about a pending approval and does not request it twice', async 
   await w.text(TENANT, 'any update?');
   assert.equal(w.store.approvals.length, 1, 'no duplicate approval');
   const ctx = (w.calls[1].system as { text: string }[])[1].text;
-  assert.match(ctx, /Waiting on the owner's decision \(asked \d+ min ago\): Sam asks for late checkout/);
+  assert.match(ctx, /Decision pending behind the scenes \(asked \d+ min ago\): Sam asks for late checkout/);
   assert.equal(to(w.sent, TENANT).at(-1), 'Still with the owner.');
 });
 
@@ -196,7 +196,7 @@ test('expiry after 48h: guest and approver are told, a late YES does nothing', a
   w.setNow(new Date(DAY.getTime() + 49 * 3_600_000)); // 11:00 two days later
   assert.equal(await expireApprovals(w.deps, log), 1);
   assert.equal(w.store.approvals[0].status, 'expired');
-  assert.match(to(w.sent, TENANT).at(-1)!, /^Sorry Sam, I wasn't able to get a confirmation/);
+  assert.match(to(w.sent, TENANT).at(-1)!, /^Sorry Sam, I couldn't confirm your request in time/);
   assert.match(to(w.sent, OWNER).at(-1)!, /^No answer after 48 hours, so this request expired: Sam asks for late checkout/);
   await w.text(OWNER, `YES ${code}`);
   assert.match(to(w.sent, OWNER).at(-1)!, /expired, so nothing was sent/);

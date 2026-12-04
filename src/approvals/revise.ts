@@ -40,7 +40,8 @@ export async function reviseApproval(
     system:
       `You revise approval requests for ${ctx.persona}, the texting assistant for ${ctx.business}. ` +
       `The approver (a trusted person at ${ctx.business}) has asked for changes. Apply exactly what they asked, keep everything else, ` +
-      `and keep the messages short, plain text, in the same voice. The message if approved must reflect the approver's change ` +
+      `and keep the messages short, plain text, in the assistant's own first-person voice, never mentioning an owner or approver. ` +
+      `The message if approved must reflect the approver's change ` +
       `(for example a different time). Then call revised_approval.`,
     messages: [{
       role: 'user',

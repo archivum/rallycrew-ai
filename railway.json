@@ -1,8 +1,10 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
-  "build": { "buildCommand": "npm run build" },
+  "build": {
+    "buildCommand": "npm run build"
+  },
   "deploy": {
-    "startCommand": "npm run migrate && npm start",
+    "startCommand": "npm run migrate:prod && npm start",
     "healthcheckPath": "/health"
   }
 }

@@ -4,6 +4,7 @@ import type { SendMessage } from '../channels/index.js';
 import type { ChannelRecord, Store } from '../store/types.js';
 import { escalationRoles, parseAgentConfig } from './config.js';
 import { displayName, requestApproval } from '../approvals/service.js';
+import { roleLabel } from '../channels/index.js';
 import { buildSystem } from './prompt.js';
 import { allowedTools } from './templates.js';
 import { AGENT_TOOLS, parseToolCall, type ToolCall } from './tools.js';
@@ -40,7 +41,7 @@ const MAX_TURNS = 4;
 const HISTORY_LIMIT = 20;
 const NUDGE =
   '[Platform notice, not from the sender] Nothing was sent: plain text never reaches the sender. Respond now by calling reply (to answer or ask a question) or escalate_to_owner.';
-const GENERIC_HOLDING = 'Thanks for your message. I have passed it to the team and a person will follow up with you.';
+const GENERIC_HOLDING = 'Thanks for your message. Let me look into this and get back to you shortly.';
 
 // Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
 const FALLBACK_CAPABLE = /^claude-(fable-5-[12]|opus-5(-5)?|sonnet-5-5)$/;
@@ -55,6 +56,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   const config = parseAgentConfig(agentRow.config);
   const sender = (await store.findSender(channel.clientId, job.from)) ?? { name: null, roles: [] };
   const personaName = config.persona_name ?? 'the assistant';
+  const label = (to: string) => `${config.persona_name ?? tag} → ${to}`;
 
   let responded = false;
   let superseded = false;
@@ -63,7 +65,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
 
   /** Send to the sender in this conversation, store it and audit it. */
   const sendToSender = async (text: string, tool: string) => {
-    const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: job.from, body: text, providerRef: channel.providerRef });
+    const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: job.from, body: text, providerRef: channel.providerRef, debugLabel: label(roleLabel(sender.roles)) });
     await store.recordOutbound({ clientId: channel.clientId, conversationId: job.conversationId, body: text, providerMessageId: sent.providerMessageId, at: historyAsOf });
     await store.audit({
       clientId: channel.clientId, agentId: channel.agentId, action: 'send_message',
@@ -84,7 +86,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       return;
     }
     for (const owner of owners) {
-      const sent = await deps.sendMessage({ channel: 'sms', from: channel.address, to: owner.phone!, body: text, providerRef: channel.providerRef });
+      const sent = await deps.sendMessage({ channel: 'sms', from: channel.address, to: owner.phone!, body: text, providerRef: channel.providerRef, debugLabel: label('owner') });
       const convId = await store.ensureConversation(channel, owner.phone!);
       await store.recordOutbound({ clientId: channel.clientId, conversationId: convId, body: text, providerMessageId: sent.providerMessageId });
       await store.audit({

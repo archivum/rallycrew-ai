@@ -23,6 +23,7 @@ export interface Delivery {
    */
   quietHoursGraceMinutes?: number;
   inReplyTo?: string;
+  debugLabel?: string;
 }
 
 export type DeliveryResult = { sent: true } | { sent: false; deferredUntil: Date; local: string };
@@ -46,7 +47,7 @@ export async function deliver(deps: DeliveryDeps, d: Delivery): Promise<Delivery
       return { sent: false, deferredUntil: sendAfter, local: formatLocalTime(d.timezone, sendAfter) };
     }
   }
-  const sent = await deps.sendMessage({ channel: d.channel.type, from: d.channel.address, to: d.to, body: d.body, providerRef: d.channel.providerRef });
+  const sent = await deps.sendMessage({ channel: d.channel.type, from: d.channel.address, to: d.to, body: d.body, providerRef: d.channel.providerRef, debugLabel: d.debugLabel });
   await deps.store.recordOutbound({ clientId: d.channel.clientId, conversationId: d.conversationId, body: d.body, providerMessageId: sent.providerMessageId });
   await deps.store.audit({
     clientId: d.channel.clientId, agentId: d.channel.agentId, action: 'send_message',
@@ -62,7 +63,7 @@ export async function flushOutbox(deps: DeliveryDeps, log: FastifyBaseLogger, li
     try {
       const channel = await deps.store.loadChannel(item.clientId, item.channelId);
       if (!channel) throw new Error('channel no longer exists');
-      const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: item.to, body: item.body, providerRef: channel.providerRef });
+      const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: item.to, body: item.body, providerRef: channel.providerRef, debugLabel: `held until morning: ${item.reason}` });
       await deps.store.markOutboxSent(item.id, sent.providerMessageId);
       await deps.store.recordOutbound({ clientId: item.clientId, conversationId: item.conversationId, body: item.body, providerMessageId: sent.providerMessageId });
       await deps.store.audit({

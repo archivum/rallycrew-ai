@@ -4,6 +4,7 @@ import { approvalRoles, parseAgentConfig, type AgentConfig } from '../agent/conf
 import { deliver, type DeliveryDeps } from '../delivery.js';
 import type { ApprovalPayload, ApprovalRecord, ChannelRecord, PersonRecord } from '../store/types.js';
 import { parseApprovalReply, pickCode } from './codes.js';
+import { roleLabel } from '../channels/index.js';
 import { reviseApproval } from './revise.js';
 
 export const APPROVAL_TTL_HOURS = 48;
@@ -27,6 +28,12 @@ async function agentInfo(deps: ApprovalDeps, clientId: string, agentId: string):
   if (!row) throw new Error(`agent ${agentId} not found for client ${clientId}`);
   const config = parseAgentConfig(row.config);
   return { config, clientName: row.clientName, timezone: row.timezone, persona: config.persona_name ?? 'the assistant' };
+}
+
+const labelFor = (info: AgentInfo, to: string) => `${info.config.persona_name ?? 'agent'} → ${to}`;
+
+async function requesterLabel(deps: ApprovalDeps, info: AgentInfo, clientId: string, address: string) {
+  return labelFor(info, roleLabel((await deps.store.findSender(clientId, address))?.roles ?? []));
 }
 
 /** Name for texts: drops internal labels like "(demo owner)". Falls back to the address. */
@@ -59,13 +66,16 @@ async function needsRef(deps: ApprovalDeps, clientId: string): Promise<boolean> 
 
 /** Texts staff (approvers) from the agent's number and records it in their conversation with the agent. */
 async function textStaff(
-  deps: ApprovalDeps, channel: ChannelRecord, people: PersonRecord[], body: string, reason: string, timezone: string,
+  deps: ApprovalDeps, channel: ChannelRecord, people: PersonRecord[], body: string, reason: string, info: AgentInfo,
   opts: { respectQuietHours?: boolean } = {},
 ) {
   for (const p of people) {
     if (!p.phone) continue;
     const conversationId = await deps.store.ensureConversation(channel, p.phone);
-    await deliver(deps, { channel, conversationId, to: p.phone, body, reason, timezone, quietHoursGraceMinutes: opts.respectQuietHours ? 0 : undefined });
+    await deliver(deps, {
+      channel, conversationId, to: p.phone, body, reason, timezone: info.timezone,
+      quietHoursGraceMinutes: opts.respectQuietHours ? 0 : undefined, debugLabel: labelFor(info, 'approver'),
+    });
   }
 }
 
@@ -104,7 +114,7 @@ export async function requestApproval(deps: ApprovalDeps, req: ApprovalRequest):
   });
   const requesterName = await nameOf(deps, channel.clientId, req.requester);
   const showRef = await needsRef(deps, channel.clientId);
-  await textStaff(deps, channel, approvers, requestText(approval, requesterName, { showRef }), 'approval_request', info.timezone);
+  await textStaff(deps, channel, approvers, requestText(approval, requesterName, { showRef }), 'approval_request', info);
   return approval;
 }
 
@@ -123,7 +133,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
   if (!approver) return false;
 
   const answer = async (body: string) =>
-    deliver(deps, { channel, conversationId: job.conversationId, to: job.from, body, reason: 'approval_reply', timezone: info.timezone, inReplyTo: job.messageSid });
+    deliver(deps, { channel, conversationId: job.conversationId, to: job.from, body, reason: 'approval_reply', timezone: info.timezone, inReplyTo: job.messageSid, debugLabel: labelFor(info, 'approver') });
 
   const pending = await deps.store.pendingApprovals(channel.clientId);
   const list = () => pending.map((a) => `${a.code}: ${a.summary}`).join('\n\n');
@@ -178,7 +188,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
       detail: { approval_id: target.id, code: target.code, replaced_by: revised.id, new_code: revised.code, by: approver.personId, instruction: parsed.instruction },
     });
     const showRef = await needsRef(deps, channel.clientId);
-    await textStaff(deps, channel, [approver, ...others], requestText(revised, requesterName, { showRef, revised: true }), 'approval_request', info.timezone);
+    await textStaff(deps, channel, [approver, ...others], requestText(revised, requesterName, { showRef, revised: true }), 'approval_request', info);
     return true;
   }
 
@@ -199,6 +209,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
   const result = await deliver(deps, {
     channel: requesterConv.channel, conversationId: target.conversationId, to: target.requester, body,
     reason: `approval_${status}`, timezone: info.timezone, quietHoursGraceMinutes: QUIET_GRACE_MIN,
+    debugLabel: await requesterLabel(deps, info, channel.clientId, target.requester),
   });
   const verb = status === 'approved' ? 'Approved' : 'Declined';
   const ref = pending.length > 1 ? ` (${target.code})` : '';
@@ -207,7 +218,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
     : `${verb}${ref}. It's quiet hours, so ${requesterName} will get the message ${result.local}.`);
   if (others.length) {
     const who = displayName(approver.name, approver.phone ?? '');
-    await textStaff(deps, channel, others, `${who} ${status} this: ${target.summary}`, 'approval_notice', info.timezone);
+    await textStaff(deps, channel, others, `${who} ${status} this: ${target.summary}`, 'approval_notice', info);
   }
   return true;
 }
@@ -225,14 +236,15 @@ export async function expireApprovals(deps: ApprovalDeps, log: FastifyBaseLogger
       const first = requesterName.startsWith('+') ? '' : ` ${requesterName.split(' ')[0]}`;
       await deliver(deps, {
         channel: conv.channel, conversationId: a.conversationId, to: a.requester,
-        body: `Sorry${first}, I wasn't able to get a confirmation on your request in time, so the usual arrangement stands. Text me if you'd like me to try again.`,
+        body: `Sorry${first}, I couldn't confirm your request in time, so the usual arrangement stands. Text me if you'd like me to try again.`,
         reason: 'approval_expired', timezone: info.timezone, quietHoursGraceMinutes: QUIET_GRACE_MIN,
+        debugLabel: await requesterLabel(deps, info, a.clientId, a.requester),
       });
       const approvers = await deps.store.listPeople(a.clientId, approvalRoles(info.config));
       await textStaff(
         deps, conv.channel, approvers,
         `No answer after ${APPROVAL_TTL_HOURS} hours, so this request expired: ${a.summary}\n\nI told ${requesterName} the usual arrangement stands.`,
-        'approval_notice', info.timezone, { respectQuietHours: true },
+        'approval_notice', info, { respectQuietHours: true },
       );
     } catch (err) {
       log.error({ client_id: a.clientId, err, approval_id: a.id }, 'expiry notice failed');
