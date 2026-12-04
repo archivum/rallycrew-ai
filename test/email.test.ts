@@ -9,7 +9,7 @@ import { htmlToText, replySubject, stripQuotedReply } from '../src/email-text.js
 import { deliver } from '../src/delivery.js';
 
 const log = pino({ level: 'silent' });
-const KIRA_EMAIL = 'lechi.pm@agents.rallycrew.ai';
+const KIRA_EMAIL = 'kira@agents.rallycrew.ai';
 const GUEST_EMAIL = 'guest@example.com';
 const emailChannel: ChannelRecord = { ...channel, id: 'ch-email', type: 'email', address: KIRA_EMAIL, provider: 'cloudflare' };
 
@@ -178,12 +178,12 @@ test('quiet hours hold texts but not email', async () => {
 test('Worker payload: envelope addresses, references, automatic mail, attachment budget', async () => {
   const { buildPayload, MAX_ATTACHMENT_TOTAL } = await import('../workers/email/src/payload.js');
   const big = new Uint8Array(MAX_ATTACHMENT_TOTAL); // fills the whole budget
-  const p = buildPayload({ from: 'Pat@Example.com', to: 'LECHI.PM@agents.rallycrew.ai' }, {
+  const p = buildPayload({ from: 'Pat@Example.com', to: 'KIRA@agents.rallycrew.ai' }, {
     from: { address: 'pat@example.com', name: 'Pat' }, subject: 'Re: bill', messageId: '<n@x>', inReplyTo: '<m@x>',
     references: '<a@x>  <m@x>', text: 'hi', headers: [{ key: 'Auto-Submitted', value: 'auto-replied' }],
     attachments: [{ filename: 'a.pdf', mimeType: 'application/pdf', content: new Uint8Array([1, 2, 3]) }, { filename: 'huge.bin', content: big }],
   });
-  assert.equal(p.to, 'lechi.pm@agents.rallycrew.ai');
+  assert.equal(p.to, 'kira@agents.rallycrew.ai');
   assert.equal(p.from, 'pat@example.com');
   assert.deepEqual(p.references, ['<a@x>', '<m@x>']);
   assert.equal(p.auto_submitted, true);

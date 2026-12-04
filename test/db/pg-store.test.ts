@@ -114,8 +114,8 @@ test('outbox: due items are claimed once, retries and failures', async () => {
 });
 
 test('email: channel lookups, metadata for threading, attachments, people by email', async () => {
-  await pool.query(`INSERT INTO channels (client_id, agent_id, type, address, provider) VALUES ($1, $2, 'email', 'lechi.pm@agents.rallycrew.ai', 'cloudflare')`, [channel.clientId, channel.agentId]);
-  const email = (await store.findChannel('email', 'lechi.pm@agents.rallycrew.ai'))!;
+  await pool.query(`INSERT INTO channels (client_id, agent_id, type, address, provider) VALUES ($1, $2, 'email', 'kira@agents.rallycrew.ai', 'cloudflare')`, [channel.clientId, channel.agentId]);
+  const email = (await store.findChannel('email', 'kira@agents.rallycrew.ai'))!;
   assert.equal(email.type, 'email');
   assert.equal((await store.findAgentChannel(channel.clientId, channel.agentId, 'sms'))?.id, channel.id);
   assert.equal((await store.findAgentChannel(channel.clientId, channel.agentId, 'email'))?.id, email.id);

@@ -23,7 +23,9 @@ This repo is the multi-tenant platform that runs every client's agents.
 - Validate Twilio webhook signatures and the shared secret on the email webhook.
 
 ## Naming convention
-`{client-slug}.{agent-slug}`, for example `lechi.pm`, `clearpath.invoicing`, `firmname.intake`. Use it for Twilio subaccounts and number labels, email addresses (`lechi.pm@agents.rallycrew.ai`), DB slugs, log tags and Anthropic request metadata.
+`{client-slug}.{agent-slug}`, for example `lechi.pm`, `clearpath.invoicing`, `firmname.intake`. Use it for Twilio subaccounts and number labels, DB slugs, log tags and Anthropic request metadata.
+
+Customer-facing email addresses use the agent's persona name instead (`kira@agents.rallycrew.ai`), since guests see them. Addresses are globally unique, so the platform rejects a second client claiming the same one.
 
 ## Data model (db/migrations/001_init.sql)
 - `clients`: id, slug, legal_name, timezone, status
