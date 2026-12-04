@@ -153,7 +153,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   try {
     const { messages: history, asOf } = await store.recentMessages(channel.clientId, job.conversationId, HISTORY_LIMIT);
     historyAsOf = asOf;
-    const messages: Anthropic.Beta.BetaMessageParam[] = toMessageParams(history);
+    const messages: Anthropic.Beta.BetaMessageParam[] = toMessageParams(history, channel.type);
     const unanswered: string[] = [];
     for (let i = history.length - 1; i >= 0 && history[i].direction === 'in'; i--) unanswered.unshift(history[i].body);
     if (unanswered.length) quotedBody = unanswered.join(' / ');
@@ -237,14 +237,23 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
 }
 
 /** Stored messages become alternating turns: inbound = user, outbound = assistant. Must start with a user turn. */
-export function toMessageParams(history: { direction: 'in' | 'out'; body: string }[]): Anthropic.Beta.BetaMessageParam[] {
+const CHANNEL_TAG: Record<string, string> = { sms: '[by text]', whatsapp: '[on WhatsApp]', email: '[by email]' };
+
+/**
+ * History as alternating turns. Messages from the person's other channels are tagged
+ * (e.g. "[by email]") so the agent knows where they were said.
+ */
+export function toMessageParams(
+  history: { direction: 'in' | 'out'; body: string; channel?: string }[], current?: string,
+): Anthropic.Beta.BetaMessageParam[] {
   const out: Anthropic.Beta.BetaMessageParam[] = [];
   for (const m of history) {
     const role = m.direction === 'in' ? 'user' : 'assistant';
     if (out.length === 0 && role === 'assistant') continue;
+    const body = m.channel && current && m.channel !== current ? `${CHANNEL_TAG[m.channel] ?? `[${m.channel}]`} ${m.body}` : m.body;
     const last = out[out.length - 1];
-    if (last && last.role === role) last.content = `${last.content as string}\n\n${m.body}`;
-    else out.push({ role, content: m.body });
+    if (last && last.role === role) last.content = `${last.content as string}\n\n${body}`;
+    else out.push({ role, content: body });
   }
   // The latest turn must be the sender's.
   while (out.length && out[out.length - 1].role === 'assistant') out.pop();

@@ -130,6 +130,8 @@ export interface ConversationRecord {
 export interface StoredMessage {
   direction: 'in' | 'out';
   body: string;
+  /** Channel the message went through; history can span a person's channels. */
+  channel?: ChannelType;
 }
 
 export interface Store {

@@ -191,3 +191,30 @@ test('Worker payload: envelope addresses, references, automatic mail, attachment
   assert.deepEqual(p.skipped_attachments, ['huge.bin']);
   assert.equal(buildPayload({ from: 'a@b', to: 'c@d' }, { headers: [{ key: 'Auto-Submitted', value: 'no' }] }).auto_submitted, false);
 });
+
+test('one history per person: a text after an email sees the email thread, tagged', async () => {
+  const w = emailWorld([
+    msg([toolUse('reply', { text: 'Hi Sam,\n\nGarbage day is Tuesday.\n\nKira\nLe Chi' })]),
+    msg([toolUse('reply', { text: 'Yes, Tuesday, bins out the night before.' })]),
+  ]);
+  w.store.people.find((p) => p.id === 'p-tenant')!.email = 'sam@example.com';
+  const e = (await w.store.recordInbound({ channel: emailChannel, from: 'sam@example.com', body: 'When is garbage day?', providerMessageId: '<g1@x>', metadata: { subject: 'Garbage', message_id: '<g1@x>' } }))!;
+  await handleInbound(w.deps, { channel: emailChannel, conversationId: e.conversationId, from: 'sam@example.com', body: 'When is garbage day?', messageSid: '<g1@x>' }, log);
+  const t = (await w.store.recordInbound({ channel, from: '+14165559999', body: 'so tuesday right?', providerMessageId: 'SMg2' }))!;
+  await handleInbound(w.deps, { channel, conversationId: t.conversationId, from: '+14165559999', body: 'so tuesday right?', messageSid: 'SMg2' }, log);
+  const second = w.calls[1] as { messages: { role: string; content: string }[] };
+  assert.deepEqual(second.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+  assert.equal(second.messages[0].content, '[by email] When is garbage day?');
+  assert.match(second.messages[1].content, /^\[by email\] Hi Sam/);
+  assert.equal(second.messages[2].content, 'so tuesday right?');
+  assert.equal(w.sent.at(-1)!.channel, 'sms', 'the answer goes out on the channel they used');
+});
+
+test('unknown senders never see anyone else\'s history', async () => {
+  const w = emailWorld([msg([toolUse('reply', { text: 'Hi!' })]), msg([toolUse('reply', { text: 'Hello' })])]);
+  await inboundEmail(w, 'private stuff from a guest');
+  const r = (await w.store.recordInbound({ channel, from: '+14165550123', body: 'hi', providerMessageId: 'SMx' }))!;
+  await handleInbound(w.deps, { channel, conversationId: r.conversationId, from: '+14165550123', body: 'hi', messageSid: 'SMx' }, log);
+  const second = w.calls[1] as { messages: { content: string }[] };
+  assert.deepEqual(second.messages.map((m) => m.content), ['hi']);
+});

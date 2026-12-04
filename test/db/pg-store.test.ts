@@ -156,3 +156,18 @@ test('agent versions: every profile change is numbered, no-op updates are not', 
   assert.deepEqual([v[1].knowledge, v[1].changed_by, v[1].note], ['Checkout is noon.', 'jan', 'checkout now noon']);
   assert.equal(v[2].changed_by, null, 'settings are per transaction');
 });
+
+test('history spans a known person\'s channels; strangers stay separate', async () => {
+  const email = (await store.findChannel('email', 'kira@agents.rallycrew.ai'))!;
+  await pool.query(`UPDATE people SET email = 'sam@example.com' WHERE phone = $1`, [TENANT]);
+  const e = (await store.recordInbound({ channel: email, from: 'sam@example.com', body: 'emailed question', providerMessageId: '<h1@x>' }))!;
+  const t = (await store.recordInbound({ channel, from: TENANT, body: 'texted follow-up', providerMessageId: 'h2' }))!;
+  const { messages } = await store.recentMessages(channel.clientId, t.conversationId, 50);
+  const tail = messages.slice(-2);
+  assert.deepEqual(tail, [{ direction: 'in', body: 'emailed question', channel: 'email' }, { direction: 'in', body: 'texted follow-up', channel: 'sms' }]);
+  assert.ok(messages.some((m) => m.body === 'hey' && m.channel === 'sms'), 'earlier SMS history is included too');
+
+  const s = (await store.recordInbound({ channel: email, from: 'stranger@example.com', body: 'who dis', providerMessageId: '<h3@x>' }))!;
+  assert.deepEqual((await store.recentMessages(channel.clientId, s.conversationId, 50)).messages.map((m) => m.body), ['who dis']);
+  assert.ok(e.conversationId !== t.conversationId);
+});

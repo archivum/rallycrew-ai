@@ -69,12 +69,28 @@ export function createPgStore(pool: pg.Pool): Store {
     },
 
     async recentMessages(clientId, conversationId, limit) {
+      // One history per person: when the counterpart is a known person, include their
+      // conversations with this agent on every channel (text, email, ...), each message
+      // tagged with its channel. Unknown senders only see their own conversation.
       const { rows } = await pool.query(
-        `SELECT clock_timestamp() AS as_of,
-                COALESCE((SELECT json_agg(json_build_object('direction', direction, 'body', body) ORDER BY created_at, id)
-                            FROM (SELECT direction, body, created_at, id FROM messages
-                                   WHERE client_id = $1 AND conversation_id = $2
-                                   ORDER BY created_at DESC LIMIT $3) m), '[]'::json) AS messages`,
+        `WITH me AS (
+           SELECT agent_id, counterpart FROM conversations WHERE client_id = $1 AND id = $2
+         ), person AS (
+           SELECT p.phone, lower(p.email) AS email FROM people p
+             JOIN client_people cp ON cp.person_id = p.id, me
+            WHERE cp.client_id = $1 AND (p.phone = me.counterpart OR lower(p.email) = lower(me.counterpart))
+            LIMIT 1
+         ), convs AS (
+           SELECT c.id, ch.type FROM conversations c JOIN channels ch ON ch.id = c.channel_id, me
+            WHERE c.client_id = $1 AND c.agent_id = me.agent_id
+              AND (c.id = $2 OR EXISTS (SELECT 1 FROM person WHERE c.counterpart = person.phone OR lower(c.counterpart) = person.email))
+         )
+         SELECT clock_timestamp() AS as_of,
+                COALESCE((SELECT json_agg(json_build_object('direction', direction, 'body', body, 'channel', type) ORDER BY created_at, id)
+                            FROM (SELECT m.direction, m.body, m.created_at, m.id, convs.type FROM messages m
+                                    JOIN convs ON convs.id = m.conversation_id
+                                   WHERE m.client_id = $1
+                                   ORDER BY m.created_at DESC LIMIT $3) x), '[]'::json) AS messages`,
         [clientId, conversationId, limit],
       );
       return { messages: rows[0].messages, asOf: rows[0].as_of };

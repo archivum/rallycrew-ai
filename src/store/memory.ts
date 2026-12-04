@@ -84,9 +84,16 @@ export class MemoryStore implements Store {
     const ts = this.messages.filter((m) => m.conversationId === conversationId && m.direction === 'in').map((m) => m.t);
     return ts.length ? new Date(Math.floor(Math.max(...ts))) : null;
   }
-  async recentMessages(_clientId: string, conversationId: string, limit: number) {
+  async recentMessages(clientId: string, conversationId: string, limit: number) {
     const asOf = new Date(this.tick());
-    return { messages: this.history(conversationId).slice(-limit), asOf };
+    const me = this.conversations.find((c) => c.id === conversationId);
+    const agentOf = (c: Conv) => this.channels.find((ch) => ch.id === c.channelId);
+    const person = me && this.people.find((p) => p.clientId === clientId && (p.phone === me.counterpart || p.email?.toLowerCase() === me.counterpart.toLowerCase()));
+    const convs = this.conversations.filter((c) => c.id === conversationId || (person && me && agentOf(c)?.agentId === agentOf(me)?.agentId
+      && (c.counterpart === person.phone || c.counterpart.toLowerCase() === person.email?.toLowerCase())));
+    const messages = this.messages.filter((m) => convs.some((c) => c.id === m.conversationId)).sort((a, b) => a.t - b.t)
+      .map((m) => ({ direction: m.direction, body: m.body, channel: agentOf(convs.find((c) => c.id === m.conversationId)!)?.type }));
+    return { messages: messages.slice(-limit), asOf };
   }
   async audit(entry: AuditEntry) { this.auditLog.push(entry); }
 
