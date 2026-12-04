@@ -2,7 +2,8 @@ import twilio from 'twilio';
 import type Anthropic from '@anthropic-ai/sdk';
 import { buildServer } from '../src/server.js';
 import type { OutboundMessage } from '../src/channels/index.js';
-import type { AuditEntry, ChannelRecord, Store, StoredMessage } from '../src/store/types.js';
+import type { ChannelRecord } from '../src/store/types.js';
+import { MemoryStore } from '../src/store/memory.js';
 import type { InboundJob } from '../src/agent/handle-inbound.js';
 
 export const PARENT_SID = 'AC' + '0'.repeat(32);
@@ -20,45 +21,20 @@ export function sign(path: string, params: Record<string, string>, token = TOKEN
   return twilio.getExpectedTwilioSignature(token, BASE + path, params);
 }
 
-/** In-memory Store with the demo client: Kira, an owner and a tenant. */
-export function makeStore(opts: { config?: unknown; owners?: boolean } = {}) {
+/** In-memory store with the demo client: Kira, owner/approver Jan, tenant Sam. */
+export function makeStore(opts: { config?: unknown; owners?: boolean; knowledge?: string } = {}) {
+  const store = new MemoryStore();
+  store.channels.push(channel);
+  store.agents.push({
+    id: channel.agentId, clientId: channel.clientId, clientName: 'Le Chi', timezone: 'America/Toronto',
+    template: 'property_manager', config: opts.config ?? { persona_name: 'Kira' }, knowledge: opts.knowledge ?? 'Garbage day is Tuesday. Checkout is 11am.',
+  });
+  if (opts.owners !== false) store.people.push({ id: 'p-owner', clientId: channel.clientId, name: 'Jan', phone: OWNER, roles: ['owner', 'approver'] });
+  store.people.push({ id: 'p-tenant', clientId: channel.clientId, name: 'Sam', phone: TENANT, roles: ['tenant'] });
   const sent: OutboundMessage[] = [];
-  const audits: AuditEntry[] = [];
-  type Row = StoredMessage & { t: number };
-  const rows = new Map<string, Row[]>();
-  let clock = 0;
-  const put = (id: string, row: Row) => rows.set(id, [...(rows.get(id) ?? []), row].sort((a, b) => a.t - b.t));
-  const conversations = {
-    get: (id: string) => rows.get(id)?.map(({ direction, body }) => ({ direction, body })),
-  };
-  const seen = new Set<string>();
-  const convId = (counterpart: string) => `conv:${counterpart}`;
-  const store: Store = {
-    findChannel: async (type, address) => (type === 'sms' && address === channel.address ? channel : null),
-    recordInbound: async ({ from, body, providerMessageId }) => {
-      if (seen.has(providerMessageId)) return null;
-      seen.add(providerMessageId);
-      const id = convId(from);
-      put(id, { direction: 'in', body, t: ++clock });
-      return { conversationId: id };
-    },
-    recordOutbound: async ({ conversationId, body, at }) => {
-      put(conversationId, { direction: 'out', body, t: at ? at.getTime() + 0.5 : ++clock });
-    },
-    audit: async (e) => { audits.push(e); },
-    loadAgent: async () => ({
-      clientName: 'Le Chi', timezone: 'America/Toronto', template: 'property_manager',
-      config: opts.config ?? { persona_name: 'Kira' }, knowledge: 'Garbage day is Tuesday.',
-    }),
-    findSender: async (_c, address) =>
-      address === OWNER ? { name: 'Jan', roles: ['approver', 'owner'] }
-      : address === TENANT ? { name: 'Sam', roles: ['tenant'] } : null,
-    listOwners: async () => (opts.owners === false ? [] : [{ personId: 'p-owner', name: 'Jan', phone: OWNER }]),
-    recentMessages: async (_c, id, limit) => ({ messages: (conversations.get(id) ?? []).slice(-limit), asOf: new Date(clock) }),
-    ensureConversation: async (_ch, counterpart) => convId(counterpart),
-  };
   const sendMessage = async (m: OutboundMessage) => { sent.push(m); return { providerMessageId: 'SM' + sent.length }; };
-  return { store, sendMessage, sent, audits, conversations };
+  const conversations = { get: (id: string) => store.history(id) };
+  return { store, sendMessage, sent, audits: store.auditLog, conversations, convOf: (who: string) => store.conversationWith(who)! };
 }
 
 export async function makeApp() {

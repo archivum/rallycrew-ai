@@ -2,7 +2,8 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { SendMessage } from '../channels/index.js';
 import type { ChannelRecord, Store } from '../store/types.js';
-import { parseAgentConfig } from './config.js';
+import { escalationRoles, parseAgentConfig } from './config.js';
+import { requestApproval } from '../approvals/service.js';
 import { buildSystem } from './prompt.js';
 import { allowedTools } from './templates.js';
 import { AGENT_TOOLS, parseToolCall, type ToolCall } from './tools.js';
@@ -63,7 +64,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
 
   /** Text every owner (except the sender) and record it in their own conversation with the agent. */
   const notifyOwners = async (summary: string, urgent: boolean, reason: string) => {
-    const owners = (await store.listOwners(channel.clientId)).filter((o) => o.phone && o.phone !== job.from);
+    const owners = (await store.listPeople(channel.clientId, escalationRoles(config))).filter((o) => o.phone && o.phone !== job.from);
     const who = sender.name ? `${sender.name} (${job.from})` : job.from;
     const quoted = quotedBody.length > 300 ? quotedBody.slice(0, 297) + '...' : quotedBody;
     const cleanSummary = summary.replace(/^\s*urgent[:!\s-]*/i, '');
@@ -95,6 +96,21 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     if (responded) return 'Not sent: this message already got a response. End your turn.';
     if (call.name === 'reply') {
       await sendToSender(call.input.text, 'reply');
+    } else if (call.name === 'request_approval') {
+      const open = await store.pendingApprovalsForConversation(channel.clientId, job.conversationId);
+      if (open.some((a) => a.actionType === call.input.action_type)) {
+        return 'Not sent: an approval for this is already pending. Tell the sender it is still with the owner, using reply.';
+      }
+      const approval = await requestApproval(deps, {
+        channel, conversationId: job.conversationId, requester: job.from, actionType: call.input.action_type,
+        summary: call.input.summary,
+        payload: { on_approve: { body: call.input.message_if_approved }, on_reject: { body: call.input.message_if_rejected } },
+      });
+      if (!approval) {
+        // No approver on file: a person still has to decide, so it becomes an escalation.
+        await notifyOwners(`(needs a decision, no approver set up) ${call.input.summary}`, false, 'no_approver');
+      }
+      await sendToSender(call.input.message_to_sender_now, 'request_approval');
     } else {
       await notifyOwners(call.input.summary, call.input.urgent, 'agent');
       await sendToSender(call.input.message_to_sender, 'escalate_to_owner');
@@ -114,10 +130,12 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
 
     const permitted = allowedTools(agentRow.template, config.tools);
     const tools = AGENT_TOOLS.filter((t) => permitted.includes(t.name));
+    const pending = await store.pendingApprovalsForConversation(channel.clientId, job.conversationId);
     const system = buildSystem(
       { clientName: agentRow.clientName, timezone: agentRow.timezone, template: agentRow.template, config, knowledge: agentRow.knowledge },
       { address: job.from, name: sender.name, roles: sender.roles },
       (deps.now ?? (() => new Date()))(),
+      pending,
     );
 
     let nudged = false;

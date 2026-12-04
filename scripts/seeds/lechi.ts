@@ -12,7 +12,14 @@ export const KIRA_CONFIG = {
 export const KIRA_KNOWLEDGE = `Le Chi manages long-term rentals in Toronto. (Sample details; replace with real ones.)
 
 Properties
-- 12 Bold St, Toronto: a duplex with two units, upper and lower. Each unit has its own entrance.
+- 12 Bold St, Toronto: a duplex with two units, upper and lower, rented long-term. Each unit has its own entrance.
+- 14 Bold St Garden Suite: a short-term rental for guests (1 bedroom, sleeps 2). Self check-in with a door code sent on the day of arrival.
+
+Garden Suite stays
+- Check-in from 4pm, checkout by 11am.
+- Late checkout, early check-in, extra guests and pets are possible only with the owner's approval.
+- No smoking or parties. Quiet hours 10pm to 8am.
+- Wi-Fi details and the door code are in the welcome message sent on arrival day. Don't share them by text otherwise.
 
 Garbage and recycling
 - Collection is Tuesday morning. Bins go to the curb Monday after 8pm and come back in by Wednesday.

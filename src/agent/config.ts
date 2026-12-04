@@ -10,9 +10,23 @@ export interface AgentConfig {
   tone?: string;
   /** Tools this agent may use. Can only narrow the template's tools, never add to them. */
   tools?: string[];
+  /** Roles that receive and may answer approval requests. Default ['approver']. */
+  approval_roles?: string[];
+  /** Roles that receive escalations. Default ['owner']. */
+  escalation_roles?: string[];
   /** Extra client-specific rules, appended to the template's rules. */
   rules?: string[];
 }
+
+const ROLES = new Set(['owner', 'approver', 'staff', 'tenant', 'guest', 'worker', 'customer']);
+function strList(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const list = v.filter((x): x is string => typeof x === 'string' && ROLES.has(x));
+  return list.length ? list : undefined;
+}
+
+export const approvalRoles = (c: AgentConfig) => c.approval_roles ?? ['approver'];
+export const escalationRoles = (c: AgentConfig) => c.escalation_roles ?? ['owner'];
 
 export function parseAgentConfig(raw: unknown): AgentConfig {
   if (!raw || typeof raw !== 'object') return {};
@@ -31,6 +45,8 @@ export function parseAgentConfig(raw: unknown): AgentConfig {
     personality: str(c.personality),
     tone: str(c.tone),
     tools: Array.isArray(c.tools) ? c.tools.map(str).filter((t): t is string => !!t) : undefined,
+    approval_roles: strList(c.approval_roles),
+    escalation_roles: strList(c.escalation_roles),
     rules: Array.isArray(c.rules) ? c.rules.map(str).filter((r): r is string => !!r) : undefined,
   };
 }

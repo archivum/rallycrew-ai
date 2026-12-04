@@ -1,0 +1,157 @@
+// In-memory Store for tests and dry runs. Mirrors the Postgres store's behaviour,
+// including atomic approval decisions and history ordering by time.
+import { randomUUID } from 'node:crypto';
+import type {
+  AgentRecord, ApprovalRecord, AuditEntry, ChannelRecord, NewApproval, OutboxItem, Store, StoredMessage,
+} from './types.js';
+import type { ChannelType } from '../channels/types.js';
+
+export interface MemoryPerson { id: string; name: string; phone: string | null; email?: string | null; roles: string[] }
+export interface MemoryAgent extends AgentRecord { id: string; clientId: string }
+
+interface Msg extends StoredMessage { conversationId: string; t: number; providerMessageId: string | null }
+interface Conv { id: string; channelId: string; counterpart: string }
+interface Approval extends ApprovalRecord { decidedById: string | null; replacedBy: string | null }
+interface Outbox extends OutboxItem { sendAfter: Date; status: 'pending' | 'sending' | 'sent' | 'failed'; providerMessageId?: string; error?: string }
+
+export class MemoryStore implements Store {
+  channels: ChannelRecord[] = [];
+  agents: MemoryAgent[] = [];
+  people: (MemoryPerson & { clientId: string })[] = [];
+  conversations: Conv[] = [];
+  messages: Msg[] = [];
+  approvals: Approval[] = [];
+  outbox: Outbox[] = [];
+  auditLog: AuditEntry[] = [];
+  /** Test clock. Defaults to real time. */
+  now: () => Date = () => new Date();
+  private seq = 0;
+
+  private tick(): number {
+    // Strictly increasing, and never behind the clock, so ordering by time is stable.
+    this.seq = Math.max(this.seq + 1, this.now().getTime());
+    return this.seq;
+  }
+
+  /** Messages of one conversation, oldest first. */
+  history(conversationId: string): StoredMessage[] {
+    return this.messages.filter((m) => m.conversationId === conversationId).sort((a, b) => a.t - b.t)
+      .map(({ direction, body }) => ({ direction, body }));
+  }
+  conversationWith(counterpart: string): string | undefined {
+    return this.conversations.find((c) => c.counterpart === counterpart)?.id;
+  }
+
+  async findChannel(type: ChannelType, address: string) {
+    return this.channels.find((c) => c.type === type && c.address === address) ?? null;
+  }
+  async loadChannel(clientId: string, channelId: string) {
+    return this.channels.find((c) => c.id === channelId && c.clientId === clientId) ?? null;
+  }
+  async ensureConversation(channel: ChannelRecord, counterpart: string) {
+    let conv = this.conversations.find((c) => c.channelId === channel.id && c.counterpart === counterpart);
+    if (!conv) { conv = { id: randomUUID(), channelId: channel.id, counterpart }; this.conversations.push(conv); }
+    return conv.id;
+  }
+  async loadConversation(clientId: string, conversationId: string) {
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    const channel = conv && this.channels.find((c) => c.id === conv.channelId && c.clientId === clientId);
+    return conv && channel ? { channel, counterpart: conv.counterpart } : null;
+  }
+  async recordInbound({ channel, from, body, providerMessageId }: { channel: ChannelRecord; from: string; body: string; providerMessageId: string }) {
+    if (this.messages.some((m) => m.providerMessageId === providerMessageId)) return null;
+    const conversationId = await this.ensureConversation(channel, from);
+    this.messages.push({ conversationId, direction: 'in', body, providerMessageId, t: this.tick() });
+    return { conversationId };
+  }
+  async recordOutbound({ conversationId, body, providerMessageId, at }: { conversationId: string; body: string; providerMessageId: string; at?: Date }) {
+    this.messages.push({ conversationId, direction: 'out', body, providerMessageId, t: at ? at.getTime() + 0.5 : this.tick() });
+  }
+  async lastInboundAt(_clientId: string, conversationId: string) {
+    const ts = this.messages.filter((m) => m.conversationId === conversationId && m.direction === 'in').map((m) => m.t);
+    return ts.length ? new Date(Math.floor(Math.max(...ts))) : null;
+  }
+  async recentMessages(_clientId: string, conversationId: string, limit: number) {
+    const asOf = new Date(this.tick());
+    return { messages: this.history(conversationId).slice(-limit), asOf };
+  }
+  async audit(entry: AuditEntry) { this.auditLog.push(entry); }
+
+  async loadAgent(clientId: string, agentId: string) {
+    const a = this.agents.find((x) => x.id === agentId && x.clientId === clientId);
+    return a ? { clientName: a.clientName, timezone: a.timezone, template: a.template, config: a.config, knowledge: a.knowledge } : null;
+  }
+  async findSender(clientId: string, address: string) {
+    const p = this.people.find((x) => x.clientId === clientId && (x.phone === address || x.email?.toLowerCase() === address.toLowerCase()));
+    return p ? { name: p.name, roles: [...p.roles].sort() } : null;
+  }
+  async listPeople(clientId: string, roles: string[]) {
+    return this.people.filter((p) => p.clientId === clientId && p.roles.some((r) => roles.includes(r)))
+      .map((p) => ({ personId: p.id, name: p.name, phone: p.phone }));
+  }
+
+  private view(a: Approval): ApprovalRecord {
+    const { decidedById, replacedBy, ...rest } = a;
+    void replacedBy;
+    return { ...rest, decidedByName: this.people.find((p) => p.id === decidedById)?.name ?? null };
+  }
+  private live(a: Approval) { return a.status === 'pending' && a.expiresAt > this.now(); }
+
+  async createApproval(n: NewApproval) {
+    if (this.approvals.some((a) => a.clientId === n.clientId && a.status === 'pending' && a.code === n.code)) return null;
+    const now = this.now();
+    const a: Approval = {
+      id: randomUUID(), clientId: n.clientId, agentId: n.agentId, conversationId: n.conversationId, requester: n.requester,
+      code: n.code, actionType: n.actionType, summary: n.summary, payload: n.payload, status: 'pending',
+      createdAt: now, expiresAt: new Date(now.getTime() + n.ttlHours * 3_600_000), decidedAt: null, decidedByName: null,
+      decidedById: null, replacedBy: null,
+    };
+    this.approvals.push(a);
+    return this.view(a);
+  }
+  async pendingApprovals(clientId: string) {
+    return this.approvals.filter((a) => a.clientId === clientId && this.live(a)).map((a) => this.view(a));
+  }
+  async pendingApprovalsForConversation(clientId: string, conversationId: string) {
+    return this.approvals.filter((a) => a.clientId === clientId && a.conversationId === conversationId && this.live(a)).map((a) => this.view(a));
+  }
+  async pendingCodes(clientId: string) {
+    return this.approvals.filter((a) => a.clientId === clientId && a.status === 'pending').map((a) => a.code);
+  }
+  async findApprovalByCode(clientId: string, code: string) {
+    const found = this.approvals.filter((a) => a.clientId === clientId && a.code.toUpperCase() === code.toUpperCase()).at(-1);
+    return found ? this.view(found) : null;
+  }
+  async decideApproval(id: string, status: 'approved' | 'rejected' | 'edited', personId: string) {
+    const a = this.approvals.find((x) => x.id === id);
+    if (!a || !this.live(a)) return null;
+    Object.assign(a, { status, decidedAt: this.now(), decidedById: personId });
+    return this.view(a);
+  }
+  async setReplacedBy(id: string, replacedBy: string) {
+    const a = this.approvals.find((x) => x.id === id);
+    if (a) a.replacedBy = replacedBy;
+  }
+  async expireDueApprovals(limit: number) {
+    const due = this.approvals.filter((a) => a.status === 'pending' && a.expiresAt <= this.now()).slice(0, limit);
+    for (const a of due) Object.assign(a, { status: 'expired', decidedAt: this.now() });
+    return due.map((a) => this.view(a));
+  }
+
+  async enqueueOutbox(item: Omit<OutboxItem, 'id' | 'attempts'> & { sendAfter: Date }) {
+    this.outbox.push({ ...item, id: randomUUID(), attempts: 0, status: 'pending' });
+  }
+  async claimDueOutbox(limit: number) {
+    const due = this.outbox.filter((o) => o.status === 'pending' && o.sendAfter <= this.now()).slice(0, limit);
+    for (const o of due) { o.status = 'sending'; o.attempts++; }
+    return due.map(({ sendAfter, status, providerMessageId, error, ...item }) => { void sendAfter; void status; void providerMessageId; void error; return item; });
+  }
+  async markOutboxSent(id: string, providerMessageId: string) {
+    const o = this.outbox.find((x) => x.id === id);
+    if (o) Object.assign(o, { status: 'sent', providerMessageId });
+  }
+  async markOutboxFailed(id: string, error: string, retry: boolean) {
+    const o = this.outbox.find((x) => x.id === id);
+    if (o) Object.assign(o, { status: retry ? 'pending' : 'failed', error, sendAfter: new Date(this.now().getTime() + 300_000) });
+  }
+}

@@ -51,10 +51,63 @@ export interface SenderRecord {
   roles: string[];
 }
 
-export interface OwnerRecord {
+export interface PersonRecord {
   personId: string;
   name: string;
   phone: string | null;
+}
+
+export interface ApprovalPayload {
+  on_approve: { body: string };
+  on_reject: { body: string };
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'edited';
+
+export interface ApprovalRecord {
+  id: string;
+  clientId: string;
+  agentId: string;
+  conversationId: string;
+  requester: string;
+  code: string;
+  actionType: string;
+  summary: string;
+  payload: ApprovalPayload;
+  status: ApprovalStatus;
+  createdAt: Date;
+  expiresAt: Date;
+  decidedAt: Date | null;
+  decidedByName: string | null;
+}
+
+export interface NewApproval {
+  clientId: string;
+  agentId: string;
+  conversationId: string;
+  requester: string;
+  code: string;
+  actionType: string;
+  summary: string;
+  payload: ApprovalPayload;
+  ttlHours: number;
+}
+
+export interface OutboxItem {
+  id: string;
+  clientId: string;
+  agentId: string;
+  channelId: string;
+  conversationId: string;
+  to: string;
+  body: string;
+  reason: string;
+  attempts: number;
+}
+
+export interface ConversationRecord {
+  channel: ChannelRecord;
+  counterpart: string;
 }
 
 export interface StoredMessage {
@@ -66,7 +119,32 @@ export interface Store {
   loadAgent(clientId: string, agentId: string): Promise<AgentRecord | null>;
   /** The person behind an address within this client, with their roles. */
   findSender(clientId: string, address: string): Promise<SenderRecord | null>;
-  listOwners(clientId: string): Promise<OwnerRecord[]>;
+  /** People of this client holding any of these roles. */
+  listPeople(clientId: string, roles: string[]): Promise<PersonRecord[]>;
+  loadConversation(clientId: string, conversationId: string): Promise<ConversationRecord | null>;
+  loadChannel(clientId: string, channelId: string): Promise<ChannelRecord | null>;
+  lastInboundAt(clientId: string, conversationId: string): Promise<Date | null>;
+
+  /** Inserts an approval. Returns null if the code is already taken by a pending approval. */
+  createApproval(a: NewApproval): Promise<ApprovalRecord | null>;
+  /** Pending and not yet expired, oldest first. */
+  pendingApprovals(clientId: string): Promise<ApprovalRecord[]>;
+  pendingApprovalsForConversation(clientId: string, conversationId: string): Promise<ApprovalRecord[]>;
+  /** Codes held by pending approvals, including expired ones not swept yet. */
+  pendingCodes(clientId: string): Promise<string[]>;
+  /** Most recent approval with this code, any status. */
+  findApprovalByCode(clientId: string, code: string): Promise<ApprovalRecord | null>;
+  /** Atomically moves a pending, unexpired approval to a decision. Null if someone got there first or it expired. */
+  decideApproval(id: string, status: 'approved' | 'rejected' | 'edited', deciderPersonId: string, note: string | null): Promise<ApprovalRecord | null>;
+  setReplacedBy(id: string, replacedById: string): Promise<void>;
+  /** Marks due approvals expired and returns them (all clients). */
+  expireDueApprovals(limit: number): Promise<ApprovalRecord[]>;
+
+  enqueueOutbox(item: Omit<OutboxItem, 'id' | 'attempts'> & { sendAfter: Date }): Promise<void>;
+  /** Claims due items for sending (all clients). */
+  claimDueOutbox(limit: number): Promise<OutboxItem[]>;
+  markOutboxSent(id: string, providerMessageId: string): Promise<void>;
+  markOutboxFailed(id: string, error: string, retry: boolean): Promise<void>;
   /** Oldest first, plus the database time the history was read at. */
   recentMessages(clientId: string, conversationId: string, limit: number): Promise<{ messages: StoredMessage[]; asOf: Date }>;
   ensureConversation(channel: ChannelRecord, counterpart: string): Promise<string>;

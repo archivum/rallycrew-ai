@@ -1,3 +1,6 @@
+// Pass --reset-profile to overwrite Kira's profile and knowledge with the demo ones.
+const RESET = process.argv.includes('--reset-profile');
+
 // Idempotent demo seed: client `lechi`, agent `lechi.pm`, SMS channel on SEED_TEST_NUMBER,
 // and SEED_OWNER_PHONE as the owner/approver.
 import pg from 'pg';
@@ -47,10 +50,10 @@ try {
     `INSERT INTO agents (client_id, slug, template, config, knowledge) VALUES ($1, 'pm', 'property_manager', $2, $3)
      ON CONFLICT (client_id, slug) DO UPDATE SET
        template = EXCLUDED.template,
-       config = CASE WHEN agents.config = '{}'::jsonb THEN EXCLUDED.config ELSE agents.config END,
-       knowledge = CASE WHEN agents.knowledge = '' THEN EXCLUDED.knowledge ELSE agents.knowledge END
+       config = CASE WHEN $4 OR agents.config = '{}'::jsonb THEN EXCLUDED.config ELSE agents.config END,
+       knowledge = CASE WHEN $4 OR agents.knowledge = '' THEN EXCLUDED.knowledge ELSE agents.knowledge END
      RETURNING id`,
-    [clientId, KIRA_CONFIG, KIRA_KNOWLEDGE],
+    [clientId, KIRA_CONFIG, KIRA_KNOWLEDGE, RESET],
   );
   const agentId = agent.rows[0].id;
 
@@ -60,6 +63,7 @@ try {
     [clientId, agentId, SEED_TEST_NUMBER],
   );
   await db.query('COMMIT');
+  if (RESET) console.log('Reset Kira profile and knowledge to the demo version.');
   console.log(`Seeded lechi.pm: client ${clientId}, agent ${agentId}, sms ${SEED_TEST_NUMBER}`);
 } catch (err) {
   await db.query('ROLLBACK');

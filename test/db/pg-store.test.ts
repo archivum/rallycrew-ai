@@ -1,0 +1,114 @@
+// Runs the Postgres store against a throwaway local Postgres: `npm run test:db`.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import EmbeddedPostgres from 'embedded-postgres';
+import pg from 'pg';
+import { migrate } from '../../scripts/migrate.js';
+import { createPgStore } from '../../src/store/pg.js';
+import type { ChannelRecord, Store } from '../../src/store/types.js';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'rc-pg-'));
+const port = 54000 + Math.floor(Math.random() * 900);
+const server = new EmbeddedPostgres({ databaseDir: dir, user: 'pg', password: 'pg', port, persistent: false });
+const url = `postgres://pg:pg@localhost:${port}/rc`;
+let pool: pg.Pool;
+let store: Store;
+let channel: ChannelRecord;
+const TENANT = '+14165559999', OWNER = '+14165550001';
+
+before(async () => {
+  await server.initialise();
+  await server.start();
+  await server.createDatabase('rc');
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql']);
+  assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
+  pool = new pg.Pool({ connectionString: url });
+  store = createPgStore(pool);
+  const c = (await pool.query(`INSERT INTO clients (slug, legal_name) VALUES ('lechi', 'Le Chi') RETURNING id`)).rows[0].id;
+  const a = (await pool.query(`INSERT INTO agents (client_id, slug, template, config) VALUES ($1, 'pm', 'property_manager', '{"persona_name":"Kira"}') RETURNING id`, [c])).rows[0].id;
+  await pool.query(`INSERT INTO channels (client_id, agent_id, type, address, provider) VALUES ($1, $2, 'sms', '+14165550100', 'twilio')`, [c, a]);
+  for (const [name, phone, roles] of [['Jan', OWNER, ['owner', 'approver']], ['Sam', TENANT, ['tenant']]] as const) {
+    const p = (await pool.query(`INSERT INTO people (name, phone) VALUES ($1, $2) RETURNING id`, [name, phone])).rows[0].id;
+    for (const r of roles) await pool.query(`INSERT INTO client_people (client_id, person_id, role) VALUES ($1, $2, $3)`, [c, p, r]);
+  }
+  channel = (await store.findChannel('sms', '+14165550100'))!;
+});
+
+after(async () => {
+  await pool?.end();
+  await server.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('channel, agent, people lookups', async () => {
+  assert.equal(`${channel.clientSlug}.${channel.agentSlug}`, 'lechi.pm');
+  assert.equal((await store.loadChannel(channel.clientId, channel.id))?.address, '+14165550100');
+  assert.equal((await store.loadAgent(channel.clientId, channel.agentId))?.clientName, 'Le Chi');
+  assert.deepEqual(await store.findSender(channel.clientId, OWNER), { name: 'Jan', roles: ['approver', 'owner'] });
+  assert.deepEqual((await store.listPeople(channel.clientId, ['approver'])).map((p) => p.name), ['Jan']);
+  assert.deepEqual(await store.listPeople(channel.clientId, ['worker']), []);
+});
+
+test('messages: dedupe, ordering with `at`, last inbound', async () => {
+  const a = await store.recordInbound({ channel, from: TENANT, body: 'hey', providerMessageId: 'm1' });
+  assert.equal(await store.recordInbound({ channel, from: TENANT, body: 'hey', providerMessageId: 'm1' }), null);
+  const snap = await store.recentMessages(channel.clientId, a!.conversationId, 20);
+  await store.recordInbound({ channel, from: TENANT, body: "what's your name?", providerMessageId: 'm2' });
+  await store.recordOutbound({ clientId: channel.clientId, conversationId: a!.conversationId, body: 'Hi Sam!', providerMessageId: 'o1', at: snap.asOf });
+  const { messages } = await store.recentMessages(channel.clientId, a!.conversationId, 20);
+  assert.deepEqual(messages.map((m) => m.body), ['hey', 'Hi Sam!', "what's your name?"]);
+  assert.ok(await store.lastInboundAt(channel.clientId, a!.conversationId));
+  const conv = await store.loadConversation(channel.clientId, a!.conversationId);
+  assert.equal(conv?.counterpart, TENANT);
+  assert.equal(await store.ensureConversation(channel, TENANT), a!.conversationId);
+});
+
+test('approvals: codes, atomic decisions, edit chain, expiry', async () => {
+  const conversationId = await store.ensureConversation(channel, TENANT);
+  const base = { clientId: channel.clientId, agentId: channel.agentId, conversationId, requester: TENANT, actionType: 'late_checkout',
+    summary: 'late checkout', payload: { on_approve: { body: 'yes' }, on_reject: { body: 'no' } }, ttlHours: 48 };
+  const a = (await store.createApproval({ ...base, code: 'A7' }))!;
+  assert.equal(a.status, 'pending');
+  assert.equal(await store.createApproval({ ...base, code: 'A7' }), null, 'pending code is unique per client');
+  assert.deepEqual(await store.pendingCodes(channel.clientId), ['A7']);
+  assert.equal((await store.pendingApprovalsForConversation(channel.clientId, conversationId)).length, 1);
+
+  const jan = (await store.listPeople(channel.clientId, ['approver']))[0];
+  const decided = await store.decideApproval(a.id, 'approved', jan.personId, 'ok');
+  assert.equal(decided?.status, 'approved');
+  assert.equal(decided?.decidedByName, 'Jan');
+  assert.equal(await store.decideApproval(a.id, 'rejected', jan.personId, null), null, 'second decision loses');
+  assert.equal((await store.findApprovalByCode(channel.clientId, 'a7'))?.status, 'approved');
+
+  // Code is free again once decided; edit chain.
+  const b = (await store.createApproval({ ...base, code: 'A7' }))!;
+  await store.decideApproval(b.id, 'edited', jan.personId, '12pm');
+  const c = (await store.createApproval({ ...base, code: 'B3' }))!;
+  await store.setReplacedBy(b.id, c.id);
+  assert.equal((await pool.query('SELECT replaced_by FROM approvals WHERE id = $1', [b.id])).rows[0].replaced_by, c.id);
+
+  // Expiry: a pending approval past its deadline can't be decided and is swept.
+  await pool.query(`UPDATE approvals SET expires_at = now() - interval '1 minute' WHERE id = $1`, [c.id]);
+  assert.equal(await store.decideApproval(c.id, 'approved', jan.personId, null), null);
+  assert.deepEqual(await store.pendingApprovals(channel.clientId), []);
+  assert.deepEqual((await store.expireDueApprovals(10)).map((x) => x.code), ['B3']);
+  assert.deepEqual(await store.expireDueApprovals(10), []);
+});
+
+test('outbox: due items are claimed once, retries and failures', async () => {
+  const conversationId = await store.ensureConversation(channel, TENANT);
+  const item = { clientId: channel.clientId, agentId: channel.agentId, channelId: channel.id, conversationId, to: TENANT, body: 'later', reason: 'test' };
+  await store.enqueueOutbox({ ...item, sendAfter: new Date(Date.now() + 3_600_000) });
+  await store.enqueueOutbox({ ...item, body: 'now', sendAfter: new Date(Date.now() - 1000) });
+  const due = await store.claimDueOutbox(10);
+  assert.deepEqual(due.map((d) => d.body), ['now']);
+  assert.equal(due[0].attempts, 1);
+  assert.deepEqual(await store.claimDueOutbox(10), [], 'claimed items are not handed out twice');
+  await store.markOutboxFailed(due[0].id, 'boom', true);
+  assert.equal((await pool.query('SELECT status FROM outbox WHERE id = $1', [due[0].id])).rows[0].status, 'pending');
+  await store.markOutboxSent(due[0].id, 'SM1');
+  assert.equal((await pool.query('SELECT status FROM outbox WHERE id = $1', [due[0].id])).rows[0].status, 'sent');
+});

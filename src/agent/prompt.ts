@@ -21,7 +21,14 @@ export interface SenderContext {
  * config does, so it carries the cache breakpoint. The second varies per request
  * (persona for this sender, who they are, the time) and sits after it.
  */
-export function buildSystem(agent: AgentContext, sender: SenderContext, now: Date): Anthropic.Beta.BetaTextBlockParam[] {
+export interface PendingApproval {
+  summary: string;
+  createdAt: Date;
+}
+
+export function buildSystem(
+  agent: AgentContext, sender: SenderContext, now: Date, pending: PendingApproval[] = [],
+): Anthropic.Beta.BetaTextBlockParam[] {
   const defaultPersona = agent.config.persona_name ?? `the ${agent.clientName} assistant`;
   let stable = templateText(agent.template)
     .replaceAll('{persona}', defaultPersona)
@@ -48,6 +55,11 @@ export function buildSystem(agent: AgentContext, sender: SenderContext, now: Dat
       ? `- This is the owner. Answer their questions directly; escalate_to_owner is pointless here, so just reply.`
       : null,
     `- Current local time for ${agent.clientName}: ${local} (${agent.timezone}).`,
+    ...pending.map((p) => {
+      const mins = Math.max(1, Math.round((now.getTime() - p.createdAt.getTime()) / 60_000));
+      const ago = mins < 90 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
+      return `- Waiting on the owner's decision (asked ${ago}): ${p.summary}`;
+    }),
   ].filter(Boolean).join('\n');
 
   return [

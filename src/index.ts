@@ -8,6 +8,8 @@ import { createAuthTokenResolver } from './twilio/signature.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { handleInbound } from './agent/handle-inbound.js';
 import { ConversationScheduler } from './agent/scheduler.js';
+import { expireApprovals, handleApprovalReply } from './approvals/service.js';
+import { flushOutbox } from './delivery.js';
 
 const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
@@ -39,7 +41,11 @@ const scheduler = new ConversationScheduler({
 const app = await buildServer({
   store,
   runInBackground,
-  onInbound: async (job, log) => scheduler.schedule(job, log),
+  onInbound: async (job, log) => {
+    // Approval replies (YES A7 / NO A7 / EDIT A7 ...) are handled at once and never reach the agent.
+    if (await handleApprovalReply(agentDeps, job, log)) return;
+    scheduler.schedule(job, log);
+  },
   resolveAuthToken: createAuthTokenResolver(config.twilioAccountSid, config.twilioAuthToken),
   publicBaseUrl: config.publicBaseUrl,
   healthCheck: async () => {
@@ -47,7 +53,23 @@ const app = await buildServer({
   },
 });
 
+// Background sweeper: expire approvals past 48h and send messages held for quiet hours.
+let sweeping = false;
+const sweeper = setInterval(async () => {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    await expireApprovals(agentDeps, app.log);
+    await flushOutbox(agentDeps, app.log);
+  } catch (err) {
+    app.log.error({ client_id: null, err }, 'sweeper failed');
+  } finally {
+    sweeping = false;
+  }
+}, 60_000);
+
 const shutdown = async () => {
+  clearInterval(sweeper);
   await app.close();
   await Promise.allSettled([...inFlight]);
   await scheduler.drain();

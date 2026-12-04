@@ -32,13 +32,13 @@ async function run(responses: (Anthropic.Beta.BetaMessage | Error)[], opts: { fr
 }
 
 test('reply: answers the sender, stores and audits it', async () => {
-  const { sent, audits, calls, conversations } = await run([
+  const { sent, audits, calls, conversations, convOf } = await run([
     msg([toolUse('reply', { text: 'Garbage day is Tuesday.' })]),
   ]);
   assert.deepEqual(sent.map((m) => [m.to, m.body]), [[TENANT, 'Garbage day is Tuesday.']]);
   assert.equal(audits[0].action, 'send_message');
   assert.equal(audits[0].clientId, 'cl1');
-  assert.deepEqual(conversations.get(`conv:${TENANT}`)?.at(-1), { direction: 'out', body: 'Garbage day is Tuesday.' });
+  assert.deepEqual(conversations.get(convOf(TENANT))?.at(-1), { direction: 'out', body: 'Garbage day is Tuesday.' });
   // Request shape: model from config, fallbacks on, auto tool choice, history ends with the sender's text.
   assert.equal(calls[0].model, 'claude-sonnet-5-5');
   assert.equal(calls[0].fallbacks, 'default');
@@ -50,7 +50,7 @@ test('reply: answers the sender, stores and audits it', async () => {
 });
 
 test('escalate: texts the owner with a summary and sends the sender a holding message', async () => {
-  const { sent, audits, conversations } = await run(
+  const { sent, audits, conversations, convOf } = await run(
     [msg([toolUse('escalate_to_owner', { summary: 'URGENT: Sam (upper unit) reports a leaking ceiling.', message_to_sender: 'Thanks Sam, I have passed this on. Someone will follow up shortly.', urgent: true })]),
      msg([], 'end_turn')],
     { body: 'Water is dripping from my ceiling' },
@@ -62,7 +62,7 @@ test('escalate: texts the owner with a summary and sends the sender a holding me
   assert.equal(sent[1].to, TENANT);
   assert.deepEqual(audits.map((a) => a.action), ['escalate_to_owner', 'send_message']);
   // The owner's text lands in the owner's own conversation with Kira.
-  assert.equal(conversations.get(`conv:${OWNER}`)?.length, 1);
+  assert.equal(conversations.get(convOf(OWNER))?.length, 1);
 });
 
 test('only one response per inbound message', async () => {
@@ -166,8 +166,9 @@ test('persona: default name, role-specific name, personality and AI disclosure r
 });
 
 test('agent tools can only narrow the template, and escalation is always kept', () => {
-  assert.deepEqual(allowedTools('property_manager'), ['reply', 'escalate_to_owner']);
+  assert.deepEqual(allowedTools('property_manager'), ['reply', 'escalate_to_owner', 'request_approval']);
   assert.deepEqual(allowedTools('property_manager', ['reply', 'send_money']), ['reply', 'escalate_to_owner']);
+  assert.deepEqual(allowedTools('invoicing'), ['reply', 'escalate_to_owner'], 'invoicing cannot request approvals yet');
   assert.deepEqual(allowedTools('property_manager', []), ['escalate_to_owner']);
 });
 

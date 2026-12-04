@@ -37,11 +37,33 @@ export const AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
     },
     strict: true,
   },
+  {
+    name: 'request_approval',
+    description:
+      'Ask a person at the business to decide on something you may not decide yourself, such as an exception to the normal arrangements (late checkout, early check-in, extra guests, pets). Texts the approver a summary and the exact message the sender will get if they say YES or NO, and sends the sender a message now that you are checking. When the approver answers, the platform sends the matching message to the sender automatically. Never use this for money, damage, legal matters or complaints: escalate those.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        action_type: { type: 'string', description: 'Short snake_case label, e.g. late_checkout, early_checkin, extra_guest, pet.' },
+        summary: { type: 'string', description: 'For the approver, one line: who is asking, for what, and the key details (dates, times, property).' },
+        message_if_approved: { type: 'string', description: 'Exact text the sender gets if the approver says YES. Complete, plain text, no placeholders, confirms the specifics.' },
+        message_if_rejected: { type: 'string', description: 'Exact text the sender gets if the approver says NO. Polite, restates the normal arrangement.' },
+        message_to_sender_now: { type: 'string', description: 'Sent immediately: you are checking with the owner and will get back to them. No promises about the outcome.' },
+      },
+      required: ['action_type', 'summary', 'message_if_approved', 'message_if_rejected', 'message_to_sender_now'],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
 ];
 
 export type ToolCall =
   | { name: 'reply'; input: { text: string } }
-  | { name: 'escalate_to_owner'; input: { summary: string; message_to_sender: string; urgent: boolean } };
+  | { name: 'escalate_to_owner'; input: { summary: string; message_to_sender: string; urgent: boolean } }
+  | {
+      name: 'request_approval';
+      input: { action_type: string; summary: string; message_if_approved: string; message_if_rejected: string; message_to_sender_now: string };
+    };
 
 /** Validates a tool_use block's input. Returns null when it is unusable. */
 export function parseToolCall(block: Anthropic.Beta.BetaToolUseBlock): ToolCall | null {
@@ -57,6 +79,15 @@ export function parseToolCall(block: Anthropic.Beta.BetaToolUseBlock): ToolCall 
     const message = s(input.message_to_sender);
     if (!summary || !message) return null;
     return { name: 'escalate_to_owner', input: { summary, message_to_sender: message, urgent: input.urgent === true } };
+  }
+  if (block.name === 'request_approval') {
+    const action = s(input.action_type), summary = s(input.summary), yes = s(input.message_if_approved);
+    const no = s(input.message_if_rejected), now = s(input.message_to_sender_now);
+    if (!action || !summary || !yes || !no || !now) return null;
+    return {
+      name: 'request_approval',
+      input: { action_type: action.toLowerCase().replace(/[^a-z0-9_]+/g, '_').slice(0, 40), summary, message_if_approved: yes, message_if_rejected: no, message_to_sender_now: now },
+    };
   }
   return null;
 }
