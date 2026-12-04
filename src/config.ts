@@ -13,6 +13,10 @@ export interface Config {
   anthropicModel: string;
   replyDelayMs: number;
   replyMaxWaitMs: number;
+  /** Email is unset until Milestone 4's Cloudflare setup is done; SMS keeps working without it. */
+  emailWebhookSecret: string | null;
+  cloudflareAccountId: string | null;
+  cloudflareEmailToken: string | null;
 }
 
 export function loadConfig(): Config {
@@ -27,5 +31,8 @@ export function loadConfig(): Config {
     anthropicModel: (required('ANTHROPIC_API_KEY'), required('ANTHROPIC_MODEL')),
     replyDelayMs: Number(process.env.REPLY_DELAY_MS ?? 8000),
     replyMaxWaitMs: Number(process.env.REPLY_MAX_WAIT_MS ?? 30000),
+    emailWebhookSecret: process.env.EMAIL_WEBHOOK_SECRET || null,
+    cloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID || null,
+    cloudflareEmailToken: process.env.CLOUDFLARE_EMAIL_TOKEN || null,
   };
 }

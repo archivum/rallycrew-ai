@@ -7,6 +7,8 @@ const MAX_SUPERSEDES = 2;
 export interface SchedulerOptions {
   /** Quiet period: the agent runs once the sender has been silent this long. */
   delayMs: number;
+  /** Quiet period for email, which arrives whole rather than in bursts. Defaults to delayMs. */
+  emailDelayMs?: number;
   /** Upper bound on waiting since the first unanswered text, so a long burst still gets an answer. */
   maxWaitMs: number;
   run: (job: InboundJob, log: FastifyBaseLogger) => Promise<RunResult | void>;
@@ -55,7 +57,8 @@ export class ConversationScheduler {
 
   private arm(key: string, slot: Slot) {
     if (slot.timer) clearTimeout(slot.timer);
-    const wait = Math.max(0, Math.min(this.opts.delayMs, slot.firstAt + this.opts.maxWaitMs - Date.now()));
+    const delay = slot.job.channel.type === 'email' ? (this.opts.emailDelayMs ?? this.opts.delayMs) : this.opts.delayMs;
+    const wait = Math.max(0, Math.min(delay, slot.firstAt + this.opts.maxWaitMs - Date.now()));
     slot.timer = setTimeout(() => this.fire(key), wait);
   }
 

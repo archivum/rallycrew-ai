@@ -14,7 +14,15 @@ export interface SenderContext {
   address: string;
   name: string | null;
   roles: string[];
+  /** The channel this conversation is on. Defaults to sms. */
+  channel?: 'sms' | 'whatsapp' | 'email';
 }
+
+const CHANNEL_STYLE = {
+  sms: (_persona: string, _business: string) => `- This conversation is by SMS text message. Keep it short, ideally under 300 characters, at most 2 short paragraphs.`,
+  whatsapp: (_persona: string, _business: string) => `- This conversation is on WhatsApp. Keep it short and conversational, at most 2 short paragraphs.`,
+  email: (persona: string, business: string) => `- This conversation is by email. Write a short, complete email body: a greeting with their first name if you know it, a few short paragraphs, then sign off as "${persona}" on one line and "${business}" on the next. The subject line and threading are handled for you; don't write a subject. Still plain text, and still concise.`,
+} as const;
 
 /**
  * Two system blocks. The first (template, rules, knowledge) only changes when the agent's
@@ -41,8 +49,8 @@ export function buildSystem(
   const persona = personaFor(agent.config, sender.roles, defaultPersona);
   const shownName = sender.name?.replace(/\s*\([^)]*\)\s*/g, ' ').trim() || null;
   const who = shownName
-    ? `${shownName} (${sender.roles.length ? sender.roles.join(', ') : 'known contact'}), texting from ${sender.address}`
-    : `an unknown number, ${sender.address}. Don't assume who they are; ask for their name and property if it matters`;
+    ? `${shownName} (${sender.roles.length ? sender.roles.join(', ') : 'known contact'}), writing from ${sender.address}`
+    : `an unknown ${sender.channel === 'email' ? 'email address' : 'number'}, ${sender.address}. Don't assume who they are; ask for their name and property if it matters`;
   const isOwner = sender.roles.includes('owner');
   const local = new Intl.DateTimeFormat('en-CA', {
     timeZone: agent.timezone, dateStyle: 'full', timeStyle: 'short',
@@ -52,6 +60,7 @@ export function buildSystem(
     `## This conversation`,
     `- In this conversation your name is ${persona}.`,
     `- You are talking with ${who}.`,
+    CHANNEL_STYLE[sender.channel ?? 'sms'](persona, agent.clientName),
     isOwner
       ? `- This is the owner of ${agent.clientName}, your boss. Answer their questions directly and plainly; escalate_to_owner and request_approval are pointless here, so just reply.`
       : null,

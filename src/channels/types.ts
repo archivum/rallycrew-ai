@@ -11,6 +11,8 @@ export interface OutboundMessage {
   providerRef?: string | null;
   /** Testing aid: "[Kira → guest]" prefix, added at send time when DEBUG_LABELS=true. Never stored. */
   debugLabel?: string;
+  /** Email only: subject and threading headers. */
+  email?: { subject: string; inReplyTo?: string; references?: string[]; fromName?: string };
 }
 
 export interface SendResult {

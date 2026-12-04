@@ -37,6 +37,8 @@ export function makeStore(opts: { config?: unknown; owners?: boolean; knowledge?
   return { store, sendMessage, sent, audits: store.auditLog, conversations, convOf: (who: string) => store.conversationWith(who)! };
 }
 
+export const EMAIL_SECRET = 'test-email-secret';
+
 export async function makeApp() {
   const s = makeStore();
   const jobs: InboundJob[] = [];
@@ -47,6 +49,7 @@ export async function makeApp() {
       resolveAuthToken: async (sid) => (sid === PARENT_SID ? TOKEN : null),
       publicBaseUrl: BASE,
       healthCheck: async () => {},
+      emailWebhookSecret: EMAIL_SECRET,
       onInbound: async (job) => { jobs.push(job); },
       runInBackground: (work) => { pending.push(work()); },
     },

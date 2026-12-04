@@ -1,0 +1,11 @@
+{
+  // Inbound email for *@agents.rallycrew.ai. Route it in the dashboard:
+  // Email > Email Routing > Routing rules > catch-all > Send to a Worker > rallycrew-email.
+  "name": "rallycrew-email",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    "PLATFORM_URL": "https://rallycrew-ai-production.up.railway.app"
+  }
+  // Secret: wrangler secret put EMAIL_WEBHOOK_SECRET
+}

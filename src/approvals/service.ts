@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { CreateMessage, InboundJob } from '../agent/handle-inbound.js';
 import { approvalRoles, parseAgentConfig, type AgentConfig } from '../agent/config.js';
-import { deliver, type DeliveryDeps } from '../delivery.js';
+import { contactStaff, deliver, type DeliveryDeps } from '../delivery.js';
 import type { ApprovalPayload, ApprovalRecord, ChannelRecord, PersonRecord } from '../store/types.js';
 import { parseApprovalReply, pickCode } from './codes.js';
 import { roleLabel } from '../channels/index.js';
@@ -64,18 +64,22 @@ async function needsRef(deps: ApprovalDeps, clientId: string): Promise<boolean> 
   return (await deps.store.pendingApprovals(clientId)).length > 1;
 }
 
-/** Texts staff (approvers) from the agent's number and records it in their conversation with the agent. */
+/**
+ * Texts staff (approvers) from the agent's SMS number and records it in their conversation
+ * with the agent. Approvals always run over text, even when the request came in by email,
+ * because YES/NO replies are only accepted from an approver's phone.
+ */
 async function textStaff(
   deps: ApprovalDeps, channel: ChannelRecord, people: PersonRecord[], body: string, reason: string, info: AgentInfo,
   opts: { respectQuietHours?: boolean } = {},
 ) {
+  const agent = { clientId: channel.clientId, agentId: channel.agentId, timezone: info.timezone };
   for (const p of people) {
     if (!p.phone) continue;
-    const conversationId = await deps.store.ensureConversation(channel, p.phone);
-    await deliver(deps, {
-      channel, conversationId, to: p.phone, body, reason, timezone: info.timezone,
-      quietHoursGraceMinutes: opts.respectQuietHours ? 0 : undefined, debugLabel: labelFor(info, 'approver'),
+    const ok = await contactStaff(deps, agent, { phone: p.phone }, body, {
+      reason, debugLabel: labelFor(info, 'approver'), respectQuietHours: opts.respectQuietHours,
     });
+    if (!ok) throw new Error(`agent ${channel.agentId} has no SMS number to text approvers from`);
   }
 }
 

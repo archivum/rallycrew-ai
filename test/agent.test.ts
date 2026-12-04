@@ -60,7 +60,7 @@ test('escalate: texts the owner with a summary and sends the sender a holding me
   assert.match(sent[0].body, /^URGENT \[lechi\.pm\] Kira escalated a message from Sam \(\+14165559999\): Sam \(upper unit\) reports a leaking ceiling\./);
   assert.match(sent[0].body, /They wrote: "Water is dripping from my ceiling"/);
   assert.equal(sent[1].to, TENANT);
-  assert.deepEqual(audits.map((a) => a.action), ['escalate_to_owner', 'send_message']);
+  assert.deepEqual(audits.map((a) => a.action), ['send_message', 'escalate_to_owner', 'send_message']);
   // The owner's text lands in the owner's own conversation with Kira.
   assert.equal(conversations.get(convOf(OWNER))?.length, 1);
 });
@@ -81,7 +81,7 @@ test('refusal falls back to escalation without running tools', async () => {
   assert.match(sent[0].body, /automatic: model stopped with refusal/);
   assert.equal(sent[1].to, TENANT);
   assert.ok(!sent.some((m) => m.body === 'partial'));
-  assert.equal(audits.find((a) => a.action === 'send_message')?.detail.tool, 'fallback');
+  assert.equal(audits.find((a) => a.action === 'send_message' && a.detail.to === TENANT)?.detail.tool, 'fallback');
 });
 
 test('an API error falls back to escalation', async () => {

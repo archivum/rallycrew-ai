@@ -6,6 +6,7 @@ import { escalationRoles, parseAgentConfig } from './config.js';
 import { displayName, requestApproval } from '../approvals/service.js';
 import { roleLabel } from '../channels/index.js';
 import { buildSystem } from './prompt.js';
+import { contactStaff, deliver } from '../delivery.js';
 import { allowedTools } from './templates.js';
 import { AGENT_TOOLS, parseToolCall, type ToolCall } from './tools.js';
 
@@ -63,36 +64,43 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   let quotedBody = job.body;
   let historyAsOf: Date | undefined;
 
-  /** Send to the sender in this conversation, store it and audit it. */
+  /** Send to the sender in this conversation (on its own channel), store it and audit it. */
   const sendToSender = async (text: string, tool: string) => {
-    const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: job.from, body: text, providerRef: channel.providerRef, debugLabel: label(roleLabel(sender.roles)) });
-    await store.recordOutbound({ clientId: channel.clientId, conversationId: job.conversationId, body: text, providerMessageId: sent.providerMessageId, at: historyAsOf });
-    await store.audit({
-      clientId: channel.clientId, agentId: channel.agentId, action: 'send_message',
-      detail: { tool, channel: channel.type, to: job.from, provider_message_id: sent.providerMessageId, in_reply_to: job.messageSid },
+    await deliver(deps, {
+      channel, conversationId: job.conversationId, to: job.from, body: text, reason: tool,
+      timezone: agentRow.timezone, inReplyTo: job.messageSid, at: historyAsOf,
+      debugLabel: label(roleLabel(sender.roles)), auditDetail: { tool },
     });
   };
 
-  /** Text every owner (except the sender) and record it in their own conversation with the agent. */
+  /**
+   * Alert every owner (except the sender). Staff hear from the agent's SMS number when they
+   * have a phone, otherwise by email, whichever channel the customer used.
+   */
   const notifyOwners = async (summary: string, urgent: boolean, reason: string) => {
-    const owners = (await store.listPeople(channel.clientId, escalationRoles(config))).filter((o) => o.phone && o.phone !== job.from);
+    const owners = (await store.listPeople(channel.clientId, escalationRoles(config)))
+      .filter((o) => (o.phone || o.email) && o.phone !== job.from && o.email?.toLowerCase() !== job.from.toLowerCase());
     const who = sender.name ? `${displayName(sender.name, job.from)} (${job.from})` : job.from;
     const quoted = quotedBody.length > 300 ? quotedBody.slice(0, 297) + '...' : quotedBody;
     const cleanSummary = summary.replace(/^\s*urgent[:!\s-]*/i, '');
-    const text = `${urgent ? 'URGENT ' : ''}[${tag}] ${personaName} escalated a message from ${who}: ${cleanSummary}\nThey wrote: "${quoted}"`;
-    if (owners.length === 0) {
-      log.error({ client_id: channel.clientId }, 'escalation has no owner with a phone to notify');
-      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'escalation_undelivered', detail: { reason: 'no owner phone', summary } });
-      return;
-    }
+    const via = channel.type === 'sms' ? '' : ` by ${channel.type}`;
+    const text = `${urgent ? 'URGENT ' : ''}[${tag}] ${personaName} escalated a message${via} from ${who}: ${cleanSummary}\nThey wrote: "${quoted}"`;
+    const agentRef = { clientId: channel.clientId, agentId: channel.agentId, timezone: agentRow.timezone };
+    let delivered = 0;
     for (const owner of owners) {
-      const sent = await deps.sendMessage({ channel: 'sms', from: channel.address, to: owner.phone!, body: text, providerRef: channel.providerRef, debugLabel: label('owner') });
-      const convId = await store.ensureConversation(channel, owner.phone!);
-      await store.recordOutbound({ clientId: channel.clientId, conversationId: convId, body: text, providerMessageId: sent.providerMessageId });
+      const ok = await contactStaff(deps, agentRef, owner, text, {
+        reason: 'escalate_to_owner', debugLabel: label('owner'), subject: `${urgent ? 'URGENT: ' : ''}${personaName} needs you: ${cleanSummary.slice(0, 60)}`,
+      });
+      if (!ok) continue;
+      delivered++;
       await store.audit({
         clientId: channel.clientId, agentId: channel.agentId, action: 'escalate_to_owner',
-        detail: { reason, urgent, summary, owner_person_id: owner.personId, from: job.from, provider_message_id: sent.providerMessageId, in_reply_to: job.messageSid },
+        detail: { reason, urgent, summary, owner_person_id: owner.personId, from: job.from, channel: channel.type, in_reply_to: job.messageSid },
       });
+    }
+    if (delivered === 0) {
+      log.error({ client_id: channel.clientId }, 'escalation has no owner the agent can reach');
+      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'escalation_undelivered', detail: { reason: 'no reachable owner', summary } });
     }
   };
 
@@ -156,7 +164,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     const pending = await store.pendingApprovalsForConversation(channel.clientId, job.conversationId);
     const system = buildSystem(
       { clientName: agentRow.clientName, timezone: agentRow.timezone, template: agentRow.template, config, knowledge: agentRow.knowledge },
-      { address: job.from, name: sender.name, roles: sender.roles },
+      { address: job.from, name: sender.name, roles: sender.roles, channel: channel.type },
       (deps.now ?? (() => new Date()))(),
       pending,
     );

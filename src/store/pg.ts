@@ -60,12 +60,12 @@ export function createPgStore(pool: pg.Pool): Store {
 
     async listPeople(clientId, roles) {
       const { rows } = await pool.query(
-        `SELECT DISTINCT p.id, p.name, p.phone
+        `SELECT DISTINCT p.id, p.name, p.phone, p.email
            FROM people p JOIN client_people cp ON cp.person_id = p.id
           WHERE cp.client_id = $1 AND cp.role = ANY($2)`,
         [clientId, roles],
       );
-      return rows.map((r) => ({ personId: r.id, name: r.name, phone: r.phone }));
+      return rows.map((r) => ({ personId: r.id, name: r.name, phone: r.phone, email: r.email }));
     },
 
     async recentMessages(clientId, conversationId, limit) {
@@ -85,7 +85,7 @@ export function createPgStore(pool: pg.Pool): Store {
         `INSERT INTO conversations (client_id, agent_id, channel_id, counterpart, person_id)
          VALUES ($1, $2, $3, $4,
                  (SELECT p.id FROM people p JOIN client_people cp ON cp.person_id = p.id
-                   WHERE cp.client_id = $1 AND p.phone = $4 LIMIT 1))
+                   WHERE cp.client_id = $1 AND (p.phone = $4 OR lower(p.email) = lower($4)) LIMIT 1))
          ON CONFLICT (channel_id, counterpart) DO UPDATE SET counterpart = EXCLUDED.counterpart
          RETURNING id`,
         [channel.clientId, channel.agentId, channel.id, counterpart],
@@ -126,6 +126,37 @@ export function createPgStore(pool: pg.Pool): Store {
         [conversationId, clientId],
       );
       return rows[0] ? { channel: toChannel(rows[0]), counterpart: rows[0].counterpart } : null;
+    },
+
+    async saveAttachments(clientId, messageId, files) {
+      for (const f of files) {
+        await pool.query(
+          `INSERT INTO attachments (client_id, message_id, filename, content_type, size_bytes, content)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [clientId, messageId, f.filename, f.contentType, f.content.length, f.content],
+        );
+      }
+    },
+
+    async lastInboundEmailMeta(clientId, conversationId) {
+      const { rows } = await pool.query(
+        `SELECT metadata FROM messages
+          WHERE client_id = $1 AND conversation_id = $2 AND direction = 'in' AND metadata ? 'message_id'
+          ORDER BY created_at DESC LIMIT 1`,
+        [clientId, conversationId],
+      );
+      return rows[0]?.metadata ?? null;
+    },
+
+    async findAgentChannel(clientId, agentId, type) {
+      const { rows } = await pool.query(
+        `SELECT ${CHANNEL_COLUMNS}
+           FROM channels ch JOIN agents a ON a.id = ch.agent_id JOIN clients c ON c.id = ch.client_id
+          WHERE ch.client_id = $1 AND ch.agent_id = $2 AND ch.type = $3
+          ORDER BY ch.created_at LIMIT 1`,
+        [clientId, agentId, type],
+      );
+      return rows[0] ? toChannel(rows[0]) : null;
     },
 
     async lastInboundAt(clientId, conversationId) {
@@ -250,7 +281,7 @@ export function createPgStore(pool: pg.Pool): Store {
       );
     },
 
-    async recordInbound({ channel, from, body, providerMessageId }: InboundRecord) {
+    async recordInbound({ channel, from, body, providerMessageId, metadata }: InboundRecord) {
       const db = await pool.connect();
       try {
         await db.query('BEGIN');
@@ -258,24 +289,24 @@ export function createPgStore(pool: pg.Pool): Store {
           `INSERT INTO conversations (client_id, agent_id, channel_id, counterpart, person_id)
            VALUES ($1, $2, $3, $4,
                    (SELECT p.id FROM people p JOIN client_people cp ON cp.person_id = p.id
-                     WHERE cp.client_id = $1 AND p.phone = $4 LIMIT 1))
+                     WHERE cp.client_id = $1 AND (p.phone = $4 OR lower(p.email) = lower($4)) LIMIT 1))
            ON CONFLICT (channel_id, counterpart) DO UPDATE SET last_message_at = now()
            RETURNING id`,
           [channel.clientId, channel.agentId, channel.id, from],
         );
         const conversationId = conv.rows[0].id;
-        const msg = await db.query(
-          `INSERT INTO messages (client_id, conversation_id, direction, body, provider_message_id)
-           VALUES ($1, $2, 'in', $3, $4)
+        const msg = await db.query<{ id: string }>(
+          `INSERT INTO messages (client_id, conversation_id, direction, body, provider_message_id, metadata)
+           VALUES ($1, $2, 'in', $3, $4, $5)
            ON CONFLICT (provider_message_id) DO NOTHING RETURNING id`,
-          [channel.clientId, conversationId, body, providerMessageId],
+          [channel.clientId, conversationId, body, providerMessageId, metadata ?? {}],
         );
         if (msg.rowCount === 0) {
           await db.query('ROLLBACK');
           return null;
         }
         await db.query('COMMIT');
-        return { conversationId };
+        return { conversationId, messageId: msg.rows[0].id };
       } catch (err) {
         await db.query('ROLLBACK');
         throw err;

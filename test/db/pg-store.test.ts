@@ -23,7 +23,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -111,4 +111,28 @@ test('outbox: due items are claimed once, retries and failures', async () => {
   assert.equal((await pool.query('SELECT status FROM outbox WHERE id = $1', [due[0].id])).rows[0].status, 'pending');
   await store.markOutboxSent(due[0].id, 'SM1');
   assert.equal((await pool.query('SELECT status FROM outbox WHERE id = $1', [due[0].id])).rows[0].status, 'sent');
+});
+
+test('email: channel lookups, metadata for threading, attachments, people by email', async () => {
+  await pool.query(`INSERT INTO channels (client_id, agent_id, type, address, provider) VALUES ($1, $2, 'email', 'lechi.pm@agents.rallycrew.ai', 'cloudflare')`, [channel.clientId, channel.agentId]);
+  const email = (await store.findChannel('email', 'lechi.pm@agents.rallycrew.ai'))!;
+  assert.equal(email.type, 'email');
+  assert.equal((await store.findAgentChannel(channel.clientId, channel.agentId, 'sms'))?.id, channel.id);
+  assert.equal((await store.findAgentChannel(channel.clientId, channel.agentId, 'email'))?.id, email.id);
+
+  const p = (await pool.query(`INSERT INTO people (name, email) VALUES ('Pat', 'Pat@Example.com') RETURNING id`)).rows[0].id;
+  await pool.query(`INSERT INTO client_people (client_id, person_id, role) VALUES ($1, $2, 'guest')`, [channel.clientId, p]);
+  assert.deepEqual(await store.findSender(channel.clientId, 'pat@example.com'), { name: 'Pat', roles: ['guest'] });
+
+  const r = (await store.recordInbound({ channel: email, from: 'pat@example.com', body: 'hi', providerMessageId: '<e1@x>', metadata: { subject: 'Parking', message_id: '<e1@x>', references: [] } }))!;
+  await store.recordInbound({ channel: email, from: 'pat@example.com', body: 'again', providerMessageId: '<e2@x>', metadata: { subject: 'Re: Parking', message_id: '<e2@x>', references: ['<e1@x>'] } });
+  const meta = await store.lastInboundEmailMeta(channel.clientId, r.conversationId);
+  assert.equal(meta?.message_id, '<e2@x>');
+  assert.deepEqual(meta?.references, ['<e1@x>']);
+
+  await store.saveAttachments(channel.clientId, r.messageId, [{ filename: 'bill.pdf', contentType: 'application/pdf', content: Buffer.from([1, 2, 3]) }]);
+  const { rows } = await pool.query(`SELECT filename, size_bytes, content FROM attachments WHERE message_id = $1`, [r.messageId]);
+  assert.equal(rows[0].filename, 'bill.pdf');
+  assert.equal(rows[0].size_bytes, 3);
+  assert.deepEqual(rows[0].content, Buffer.from([1, 2, 3]));
 });

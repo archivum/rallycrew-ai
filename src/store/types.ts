@@ -17,6 +17,22 @@ export interface InboundRecord {
   from: string;
   body: string;
   providerMessageId: string;
+  /** Channel details, e.g. email subject and Message-ID. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface EmailMeta {
+  subject?: string;
+  message_id?: string;
+  in_reply_to?: string;
+  references?: string[];
+  from_name?: string;
+}
+
+export interface NewAttachment {
+  filename: string;
+  contentType: string;
+  content: Buffer;
 }
 
 export interface OutboundRecord {
@@ -55,6 +71,7 @@ export interface PersonRecord {
   personId: string;
   name: string;
   phone: string | null;
+  email?: string | null;
 }
 
 export interface ApprovalPayload {
@@ -150,7 +167,12 @@ export interface Store {
   ensureConversation(channel: ChannelRecord, counterpart: string): Promise<string>;
   findChannel(type: ChannelType, address: string): Promise<ChannelRecord | null>;
   /** Stores an inbound message. Returns null when provider_message_id was already seen (webhook retry). */
-  recordInbound(msg: InboundRecord): Promise<{ conversationId: string } | null>;
+  recordInbound(msg: InboundRecord): Promise<{ conversationId: string; messageId: string } | null>;
+  saveAttachments(clientId: string, messageId: string, files: NewAttachment[]): Promise<void>;
+  /** Metadata of the latest inbound email in a conversation, for threading replies. */
+  lastInboundEmailMeta(clientId: string, conversationId: string): Promise<EmailMeta | null>;
+  /** The agent's channel of a given type, e.g. its SMS number for texting staff. */
+  findAgentChannel(clientId: string, agentId: string, type: ChannelType): Promise<ChannelRecord | null>;
   recordOutbound(msg: OutboundRecord): Promise<void>;
   audit(entry: AuditEntry): Promise<void>;
 }

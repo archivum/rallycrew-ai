@@ -4,11 +4,11 @@ export const AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
   {
     name: 'reply',
     description:
-      'Send a text message back to the person you are talking with, on the same channel. Use this to answer questions you can answer from the knowledge, or to ask a clarifying question. Plain text, short, no markdown.',
+      'Send a message back to the person you are talking with, on the same channel (text or email). Use this to answer questions you can answer from the knowledge, or to ask a clarifying question. Plain text, no markdown.',
     input_schema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'The message to send, plain text, ideally under 300 characters.' },
+        text: { type: 'string', description: 'The message to send, plain text. For a text, ideally under 300 characters; for an email, the full body including greeting and sign-off.' },
       },
       required: ['text'],
       additionalProperties: false,

@@ -1,9 +1,12 @@
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import formbody from '@fastify/formbody';
 import { twilioRoutes, type TwilioRouteDeps } from './routes/twilio.js';
+import { emailRoutes } from './routes/email.js';
 
 export interface ServerDeps extends TwilioRouteDeps {
   healthCheck: () => Promise<void>;
+  /** Shared secret the email Worker sends as a Bearer token. Null disables inbound email. */
+  emailWebhookSecret?: string | null;
 }
 
 export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions = {}) {
@@ -21,5 +24,6 @@ export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions =
   });
 
   await app.register(twilioRoutes, deps);
+  await app.register(emailRoutes, { ...deps, emailWebhookSecret: deps.emailWebhookSecret ?? null });
   return app;
 }

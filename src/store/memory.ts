@@ -2,14 +2,14 @@
 // including atomic approval decisions and history ordering by time.
 import { randomUUID } from 'node:crypto';
 import type {
-  AgentRecord, ApprovalRecord, AuditEntry, ChannelRecord, NewApproval, OutboxItem, Store, StoredMessage,
+  AgentRecord, ApprovalRecord, AuditEntry, ChannelRecord, EmailMeta, NewApproval, NewAttachment, OutboxItem, Store, StoredMessage,
 } from './types.js';
 import type { ChannelType } from '../channels/types.js';
 
 export interface MemoryPerson { id: string; name: string; phone: string | null; email?: string | null; roles: string[] }
 export interface MemoryAgent extends AgentRecord { id: string; clientId: string }
 
-interface Msg extends StoredMessage { conversationId: string; t: number; providerMessageId: string | null }
+interface Msg extends StoredMessage { id: string; conversationId: string; t: number; providerMessageId: string | null; metadata: Record<string, unknown> }
 interface Conv { id: string; channelId: string; counterpart: string }
 interface Approval extends ApprovalRecord { decidedById: string | null; replacedBy: string | null }
 interface Outbox extends OutboxItem { sendAfter: Date; status: 'pending' | 'sending' | 'sent' | 'failed'; providerMessageId?: string; error?: string }
@@ -23,6 +23,7 @@ export class MemoryStore implements Store {
   approvals: Approval[] = [];
   outbox: Outbox[] = [];
   auditLog: AuditEntry[] = [];
+  attachments: (NewAttachment & { clientId: string; messageId: string })[] = [];
   /** Test clock. Defaults to real time. */
   now: () => Date = () => new Date();
   private seq = 0;
@@ -58,14 +59,26 @@ export class MemoryStore implements Store {
     const channel = conv && this.channels.find((c) => c.id === conv.channelId && c.clientId === clientId);
     return conv && channel ? { channel, counterpart: conv.counterpart } : null;
   }
-  async recordInbound({ channel, from, body, providerMessageId }: { channel: ChannelRecord; from: string; body: string; providerMessageId: string }) {
+  async recordInbound({ channel, from, body, providerMessageId, metadata }: { channel: ChannelRecord; from: string; body: string; providerMessageId: string; metadata?: Record<string, unknown> }) {
     if (this.messages.some((m) => m.providerMessageId === providerMessageId)) return null;
     const conversationId = await this.ensureConversation(channel, from);
-    this.messages.push({ conversationId, direction: 'in', body, providerMessageId, t: this.tick() });
-    return { conversationId };
+    const id = randomUUID();
+    this.messages.push({ id, conversationId, direction: 'in', body, providerMessageId, metadata: metadata ?? {}, t: this.tick() });
+    return { conversationId, messageId: id };
   }
   async recordOutbound({ conversationId, body, providerMessageId, at }: { conversationId: string; body: string; providerMessageId: string; at?: Date }) {
-    this.messages.push({ conversationId, direction: 'out', body, providerMessageId, t: at ? at.getTime() + 0.5 : this.tick() });
+    this.messages.push({ id: randomUUID(), conversationId, direction: 'out', body, providerMessageId, metadata: {}, t: at ? at.getTime() + 0.5 : this.tick() });
+  }
+  async saveAttachments(clientId: string, messageId: string, files: NewAttachment[]) {
+    for (const f of files) this.attachments.push({ ...f, clientId, messageId });
+  }
+  async lastInboundEmailMeta(_clientId: string, conversationId: string) {
+    const m = this.messages.filter((x) => x.conversationId === conversationId && x.direction === 'in' && x.metadata.message_id)
+      .sort((a, b) => a.t - b.t).at(-1);
+    return m ? (m.metadata as EmailMeta) : null;
+  }
+  async findAgentChannel(clientId: string, agentId: string, type: ChannelType) {
+    return this.channels.find((c) => c.clientId === clientId && c.agentId === agentId && c.type === type) ?? null;
   }
   async lastInboundAt(_clientId: string, conversationId: string) {
     const ts = this.messages.filter((m) => m.conversationId === conversationId && m.direction === 'in').map((m) => m.t);
@@ -87,7 +100,7 @@ export class MemoryStore implements Store {
   }
   async listPeople(clientId: string, roles: string[]) {
     return this.people.filter((p) => p.clientId === clientId && p.roles.some((r) => roles.includes(r)))
-      .map((p) => ({ personId: p.id, name: p.name, phone: p.phone }));
+      .map((p) => ({ personId: p.id, name: p.name, phone: p.phone, email: p.email ?? null }));
   }
 
   private view(a: Approval): ApprovalRecord {

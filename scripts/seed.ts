@@ -7,6 +7,7 @@ import pg from 'pg';
 import { KIRA_CONFIG, KIRA_KNOWLEDGE } from './seeds/lechi.js';
 
 const { DATABASE_URL, SEED_TEST_NUMBER, SEED_OWNER_PHONE } = process.env;
+const EMAIL_ADDRESS = 'lechi.pm@agents.rallycrew.ai';
 const E164 = /^\+[1-9]\d{6,14}$/;
 
 for (const [name, value] of Object.entries({ DATABASE_URL, SEED_TEST_NUMBER, SEED_OWNER_PHONE })) {
@@ -62,9 +63,15 @@ try {
      ON CONFLICT (type, address) DO UPDATE SET client_id = EXCLUDED.client_id, agent_id = EXCLUDED.agent_id`,
     [clientId, agentId, SEED_TEST_NUMBER],
   );
+  // Email follows the naming convention: {client-slug}.{agent-slug}@agents.rallycrew.ai
+  await db.query(
+    `INSERT INTO channels (client_id, agent_id, type, address, provider) VALUES ($1, $2, 'email', $3, 'cloudflare')
+     ON CONFLICT (type, address) DO UPDATE SET client_id = EXCLUDED.client_id, agent_id = EXCLUDED.agent_id`,
+    [clientId, agentId, EMAIL_ADDRESS],
+  );
   await db.query('COMMIT');
   if (RESET) console.log('Reset Kira profile and knowledge to the demo version.');
-  console.log(`Seeded lechi.pm: client ${clientId}, agent ${agentId}, sms ${SEED_TEST_NUMBER}`);
+  console.log(`Seeded lechi.pm: client ${clientId}, agent ${agentId}, sms ${SEED_TEST_NUMBER}, email ${EMAIL_ADDRESS}`);
 } catch (err) {
   await db.query('ROLLBACK');
   throw err;
