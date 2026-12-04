@@ -27,6 +27,7 @@ const db = new pg.Client({ connectionString: DATABASE_URL });
 await db.connect();
 try {
   await db.query('BEGIN');
+  await db.query(`SELECT set_config('rallycrew.actor', 'seed', true), set_config('rallycrew.note', $1, true)`, [RESET ? 'reset to demo profile' : 'seed']);
   const client = await db.query<{ id: string }>(
     `INSERT INTO clients (slug, legal_name, timezone) VALUES ('lechi', 'Le Chi', 'America/Toronto')
      ON CONFLICT (slug) DO UPDATE SET legal_name = EXCLUDED.legal_name RETURNING id`,

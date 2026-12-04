@@ -23,7 +23,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -135,4 +135,24 @@ test('email: channel lookups, metadata for threading, attachments, people by ema
   assert.equal(rows[0].filename, 'bill.pdf');
   assert.equal(rows[0].size_bytes, 3);
   assert.deepEqual(rows[0].content, Buffer.from([1, 2, 3]));
+});
+
+test('agent versions: every profile change is numbered, no-op updates are not', async () => {
+  const id = channel.agentId;
+  const list = async () => (await pool.query(`SELECT version, knowledge, changed_by, note FROM agent_versions WHERE agent_id = $1 ORDER BY version`, [id])).rows;
+  assert.deepEqual((await list()).map((v) => v.version), [1], 'insert makes v1');
+  await pool.query(`UPDATE agents SET status = 'active', config = config WHERE id = $1`, [id]);
+  assert.equal((await list()).length, 1, 'unchanged profile adds no version');
+
+  const c = await pool.connect();
+  await c.query('BEGIN');
+  await c.query(`SELECT set_config('rallycrew.actor', 'jan', true), set_config('rallycrew.note', 'checkout now noon', true)`);
+  await c.query(`UPDATE agents SET knowledge = 'Checkout is noon.' WHERE id = $1`, [id]);
+  await c.query('COMMIT');
+  c.release();
+  await pool.query(`UPDATE agents SET config = '{"persona_name":"Kira","tone":"warm"}' WHERE id = $1`, [id]);
+  const v = await list();
+  assert.deepEqual(v.map((x) => x.version), [1, 2, 3]);
+  assert.deepEqual([v[1].knowledge, v[1].changed_by, v[1].note], ['Checkout is noon.', 'jan', 'checkout now noon']);
+  assert.equal(v[2].changed_by, null, 'settings are per transaction');
 });
