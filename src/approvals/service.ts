@@ -29,16 +29,32 @@ async function agentInfo(deps: ApprovalDeps, clientId: string, agentId: string):
   return { config, clientName: row.clientName, timezone: row.timezone, persona: config.persona_name ?? 'the assistant' };
 }
 
-async function nameOf(deps: ApprovalDeps, clientId: string, address: string): Promise<string> {
-  return (await deps.store.findSender(clientId, address))?.name ?? address;
+/** Name for texts: drops internal labels like "(demo owner)". Falls back to the address. */
+export function displayName(name: string | null | undefined, address: string): string {
+  const clean = name?.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  return clean || address;
 }
 
-function requestText(a: ApprovalRecord, requesterName: string, revisedFrom?: string): string {
-  return [
-    `${a.code}${revisedFrom ? ` (revised ${revisedFrom})` : ''}: ${a.summary}`,
-    `If YES, ${requesterName} gets: "${a.payload.on_approve.body}"`,
-    `Reply YES ${a.code} / NO ${a.code} / EDIT ${a.code} <changes>`,
-  ].join('\n');
+async function nameOf(deps: ApprovalDeps, clientId: string, address: string): Promise<string> {
+  return displayName((await deps.store.findSender(clientId, address))?.name, address);
+}
+
+/**
+ * The approver's text. With one request waiting there is no code: plain YES / NO / EDIT
+ * works. With several, each carries a ref so the approver can say which.
+ */
+function requestText(a: ApprovalRecord, requesterName: string, opts: { showRef: boolean; revised?: boolean }): string {
+  const ref = opts.showRef ? ` (ref ${a.code})` : '';
+  const head = opts.revised ? `Revised${ref}: ${a.summary}` : `Approval needed${ref}: ${a.summary}`;
+  const how = opts.showRef
+    ? `Reply YES ${a.code} or NO ${a.code}, or EDIT ${a.code} with your changes.`
+    : 'Reply YES or NO, or EDIT with your changes.';
+  return [head, `If you approve, I'll send ${requesterName}: "${a.payload.on_approve.body}"`, how].join('\n\n');
+}
+
+/** Codes are only worth showing when more than one request is waiting. */
+async function needsRef(deps: ApprovalDeps, clientId: string): Promise<boolean> {
+  return (await deps.store.pendingApprovals(clientId)).length > 1;
 }
 
 /** Texts staff (approvers) from the agent's number and records it in their conversation with the agent. */
@@ -87,7 +103,8 @@ export async function requestApproval(deps: ApprovalDeps, req: ApprovalRequest):
     detail: { approval_id: approval.id, code: approval.code, action_type: req.actionType, summary: req.summary, requester: req.requester },
   });
   const requesterName = await nameOf(deps, channel.clientId, req.requester);
-  await textStaff(deps, channel, approvers, requestText(approval, requesterName), 'approval_request', info.timezone);
+  const showRef = await needsRef(deps, channel.clientId);
+  await textStaff(deps, channel, approvers, requestText(approval, requesterName, { showRef }), 'approval_request', info.timezone);
   return approval;
 }
 
@@ -109,17 +126,17 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
     deliver(deps, { channel, conversationId: job.conversationId, to: job.from, body, reason: 'approval_reply', timezone: info.timezone, inReplyTo: job.messageSid });
 
   const pending = await deps.store.pendingApprovals(channel.clientId);
-  const list = () => pending.map((a) => `${a.code}: ${a.summary}`).join('\n');
+  const list = () => pending.map((a) => `${a.code}: ${a.summary}`).join('\n\n');
   let target: ApprovalRecord | undefined;
   if (parsed.code) {
     target = pending.find((a) => a.code === parsed.code);
     if (!target) {
       const known = await deps.store.findApprovalByCode(channel.clientId, parsed.code);
-      const status = !known ? `I don't have an approval ${parsed.code}.`
-        : known.status === 'pending' || known.status === 'expired' ? `${parsed.code} has expired, so nothing was sent.`
-        : known.status === 'edited' ? `${parsed.code} was replaced by a revised version.`
-        : `${parsed.code} was already ${known.status}${known.decidedByName ? ` by ${known.decidedByName}` : ''}.`;
-      await answer(pending.length ? `${status}\nStill waiting on you:\n${list()}` : status);
+      const status = !known ? `I couldn't find a request with ref ${parsed.code}.`
+        : known.status === 'pending' || known.status === 'expired' ? `That request (${parsed.code}) expired, so nothing was sent.`
+        : known.status === 'edited' ? `That request (${parsed.code}) was replaced by a revised version.`
+        : `That request (${parsed.code}) was already ${known.status}${known.decidedByName ? ` by ${displayName(known.decidedByName, '')}` : ''}, so nothing more was sent.`;
+      await answer(pending.length ? `${status}\n\nStill waiting on you:\n\n${list()}` : status);
       return true;
     }
   } else if (pending.length === 1) {
@@ -127,7 +144,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
   } else if (pending.length === 0) {
     return false; // a bare "yes" with nothing pending is just conversation
   } else {
-    await answer(`Which one? Reply with the code, e.g. YES ${pending[0].code}.\n${list()}`);
+    await answer(`You have ${pending.length} requests waiting. Reply YES or NO with the ref, e.g. YES ${pending[0].code}:\n\n${list()}`);
     return true;
   }
 
@@ -143,12 +160,12 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
       target, parsed.instruction,
     ).catch((err) => { log.error({ client_id: channel.clientId, err }, 'approval revision failed'); return null; });
     if (!revision) {
-      await answer(`Sorry, I couldn't revise ${target.code}. It's still waiting: reply YES ${target.code}, NO ${target.code}, or EDIT ${target.code} with different wording.`);
+      await answer(`Sorry, I couldn't make that change. The request is still waiting: reply YES or NO, or EDIT with different wording.`);
       return true;
     }
     const old = await deps.store.decideApproval(target.id, 'edited', approver.personId, parsed.instruction);
     if (!old) {
-      await answer(`${target.code} was decided or expired just now, so I didn't change it.`);
+      await answer(`That request was just decided or expired, so I didn't change it.`);
       return true;
     }
     const revised = await createWithCode(deps, {
@@ -160,7 +177,8 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
       clientId: channel.clientId, agentId: channel.agentId, action: 'approval_edited',
       detail: { approval_id: target.id, code: target.code, replaced_by: revised.id, new_code: revised.code, by: approver.personId, instruction: parsed.instruction },
     });
-    await textStaff(deps, channel, [approver, ...others], requestText(revised, requesterName, target.code), 'approval_request', info.timezone);
+    const showRef = await needsRef(deps, channel.clientId);
+    await textStaff(deps, channel, [approver, ...others], requestText(revised, requesterName, { showRef, revised: true }), 'approval_request', info.timezone);
     return true;
   }
 
@@ -168,7 +186,8 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
   const decided = await deps.store.decideApproval(target.id, status, approver.personId, parsed.note);
   if (!decided) {
     const now = await deps.store.findApprovalByCode(channel.clientId, target.code);
-    await answer(`${target.code} was already ${now?.status ?? 'closed'}${now?.decidedByName ? ` by ${now.decidedByName}` : ''}. Nothing more was sent.`);
+    const by = now?.decidedByName ? ` by ${displayName(now.decidedByName, '')}` : '';
+    await answer(`That request was already ${now?.status ?? 'closed'}${by}, so nothing more was sent.`);
     return true;
   }
   await deps.store.audit({
@@ -182,11 +201,13 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
     reason: `approval_${status}`, timezone: info.timezone, quietHoursGraceMinutes: QUIET_GRACE_MIN,
   });
   const verb = status === 'approved' ? 'Approved' : 'Declined';
+  const ref = pending.length > 1 ? ` (${target.code})` : '';
   await answer(result.sent
-    ? `${verb} ${target.code}. I told ${requesterName}: "${body}"`
-    : `${verb} ${target.code}. It's quiet hours, so ${requesterName} will get the message ${result.local}.`);
+    ? `${verb}${ref}. I've let ${requesterName} know.`
+    : `${verb}${ref}. It's quiet hours, so ${requesterName} will get the message ${result.local}.`);
   if (others.length) {
-    await textStaff(deps, channel, others, `${target.code} ${status} by ${approver.name}.`, 'approval_notice', info.timezone);
+    const who = displayName(approver.name, approver.phone ?? '');
+    await textStaff(deps, channel, others, `${who} ${status} this: ${target.summary}`, 'approval_notice', info.timezone);
   }
   return true;
 }
@@ -210,7 +231,7 @@ export async function expireApprovals(deps: ApprovalDeps, log: FastifyBaseLogger
       const approvers = await deps.store.listPeople(a.clientId, approvalRoles(info.config));
       await textStaff(
         deps, conv.channel, approvers,
-        `${a.code} expired after ${APPROVAL_TTL_HOURS}h with no answer (${a.summary}). I told ${requesterName} the usual arrangement stands.`,
+        `No answer after ${APPROVAL_TTL_HOURS} hours, so this request expired: ${a.summary}\n\nI told ${requesterName} the usual arrangement stands.`,
         'approval_notice', info.timezone, { respectQuietHours: true },
       );
     } catch (err) {

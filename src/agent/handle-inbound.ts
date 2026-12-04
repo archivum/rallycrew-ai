@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { SendMessage } from '../channels/index.js';
 import type { ChannelRecord, Store } from '../store/types.js';
 import { escalationRoles, parseAgentConfig } from './config.js';
-import { requestApproval } from '../approvals/service.js';
+import { displayName, requestApproval } from '../approvals/service.js';
 import { buildSystem } from './prompt.js';
 import { allowedTools } from './templates.js';
 import { AGENT_TOOLS, parseToolCall, type ToolCall } from './tools.js';
@@ -74,7 +74,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   /** Text every owner (except the sender) and record it in their own conversation with the agent. */
   const notifyOwners = async (summary: string, urgent: boolean, reason: string) => {
     const owners = (await store.listPeople(channel.clientId, escalationRoles(config))).filter((o) => o.phone && o.phone !== job.from);
-    const who = sender.name ? `${sender.name} (${job.from})` : job.from;
+    const who = sender.name ? `${displayName(sender.name, job.from)} (${job.from})` : job.from;
     const quoted = quotedBody.length > 300 ? quotedBody.slice(0, 297) + '...' : quotedBody;
     const cleanSummary = summary.replace(/^\s*urgent[:!\s-]*/i, '');
     const text = `${urgent ? 'URGENT ' : ''}[${tag}] ${personaName} escalated a message from ${who}: ${cleanSummary}\nThey wrote: "${quoted}"`;

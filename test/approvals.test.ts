@@ -62,16 +62,17 @@ test('late checkout: request, YES, guest told, approver confirmed', async () => 
   assert.equal(approval.status, 'pending');
   assert.match(approval.code, /^[A-Z][2-9]$/);
   assert.deepEqual(to(w.sent, TENANT), ['Let me check with the owner and get back to you shortly.']);
+  // Only one request waiting: no code in the text.
   assert.deepEqual(to(w.sent, OWNER), [
-    `${approval.code}: Sam asks for late checkout Sun at 1pm instead of 11am.\n` +
-    `If YES, Sam gets: "Good news, late checkout at 1pm on Sunday is approved."\n` +
-    `Reply YES ${approval.code} / NO ${approval.code} / EDIT ${approval.code} <changes>`,
+    'Approval needed: Sam asks for late checkout Sun at 1pm instead of 11am.\n\n' +
+    'If you approve, I\'ll send Sam: "Good news, late checkout at 1pm on Sunday is approved."\n\n' +
+    'Reply YES or NO, or EDIT with your changes.',
   ]);
 
   assert.equal(await w.text(OWNER, `yes ${approval.code.toLowerCase()}`), 'approval');
   assert.equal(w.store.approvals[0].status, 'approved');
   assert.equal(to(w.sent, TENANT).at(-1), 'Good news, late checkout at 1pm on Sunday is approved.');
-  assert.match(to(w.sent, OWNER).at(-1)!, new RegExp(`^Approved ${approval.code}\\. I told Sam: "Good news`));
+  assert.equal(to(w.sent, OWNER).at(-1), "Approved. I've let Sam know.");
   // The outcome is in Sam's conversation, so Kira knows about it later.
   assert.equal(w.store.history(w.convOf(TENANT)).at(-1)!.body, 'Good news, late checkout at 1pm on Sunday is approved.');
   assert.ok(w.audits.some((a) => a.action === 'approval_decided' && a.detail.status === 'approved'));
@@ -110,7 +111,7 @@ test('EDIT revises the messages, issues a new code and sends nothing to the gues
   assert.equal(second.status, 'pending');
   assert.notEqual(second.code, first.code);
   assert.equal(to(w.sent, TENANT).length, guestTextsBefore, 'nothing reaches the guest on EDIT');
-  assert.match(to(w.sent, OWNER).at(-1)!, new RegExp(`^${second.code} \\(revised ${first.code}\\): Sam: late checkout Sun, offering 12pm`));
+  assert.match(to(w.sent, OWNER).at(-1)!, /^Revised: Sam: late checkout Sun, offering 12pm[\s\S]*Reply YES or NO, or EDIT with your changes\.$/);
   assert.match(w.calls[1].messages[0].content as string, /Approver's change: 12pm is fine, not 1/);
 
   // Old code is closed, new one works.
@@ -125,7 +126,7 @@ test('a failed revision leaves the approval pending', async () => {
   await w.text(TENANT, 'late checkout?');
   await w.text(OWNER, `EDIT ${w.store.approvals[0].code} make it 12`);
   assert.equal(w.store.approvals[0].status, 'pending');
-  assert.match(to(w.sent, OWNER).at(-1)!, /couldn't revise/);
+  assert.match(to(w.sent, OWNER).at(-1)!, /couldn't make that change/);
 });
 
 test('approvals go to approvers, not owners: Mike approves, Jan is not asked', async () => {
@@ -149,10 +150,10 @@ test('with two approvers the first answer wins and the other is told', async () 
   assert.equal(to(w.sent, MIKE).length, 1);
   assert.equal(to(w.sent, OWNER).length, 1);
   await w.text(MIKE, `YES ${code}`);
-  assert.equal(to(w.sent, OWNER).at(-1), `${code} approved by Mike.`);
+  assert.equal(to(w.sent, OWNER).at(-1), 'Mike approved this: Sam asks for late checkout Sun at 1pm instead of 11am.');
   await w.text(OWNER, `NO ${code}`);
   assert.equal(w.store.approvals[0].status, 'approved');
-  assert.match(to(w.sent, OWNER).at(-1)!, new RegExp(`${code} was already approved by Mike`));
+  assert.equal(to(w.sent, OWNER).at(-1), `That request (${code}) was already approved by Mike, so nothing more was sent.`);
   assert.equal(to(w.sent, TENANT).filter((b) => b.includes('late checkout')).length, 1, 'guest got one outcome');
 });
 
@@ -171,7 +172,10 @@ test('several pending and a bare YES: asks which one', async () => {
   await w.text(TENANT, 'also can I bring my dog?');
   assert.equal(w.store.approvals.length, 2);
   await w.text(OWNER, 'yes');
-  assert.match(to(w.sent, OWNER).at(-1)!, /^Which one\?/);
+  const ask = to(w.sent, OWNER).at(-1)!;
+  assert.match(ask, /^You have 2 requests waiting\. Reply YES or NO with the ref/);
+  // The second request arrived while the first was waiting, so it carried a ref.
+  assert.match(to(w.sent, OWNER).find((b) => b.includes('small dog'))!, /^Approval needed \(ref [A-Z]\d\)/);
   assert.ok(w.store.approvals.every((a) => a.status === 'pending'));
 });
 
@@ -193,9 +197,9 @@ test('expiry after 48h: guest and approver are told, a late YES does nothing', a
   assert.equal(await expireApprovals(w.deps, log), 1);
   assert.equal(w.store.approvals[0].status, 'expired');
   assert.match(to(w.sent, TENANT).at(-1)!, /^Sorry Sam, I wasn't able to get a confirmation/);
-  assert.match(to(w.sent, OWNER).at(-1)!, new RegExp(`^${code} expired after 48h`));
+  assert.match(to(w.sent, OWNER).at(-1)!, /^No answer after 48 hours, so this request expired: Sam asks for late checkout/);
   await w.text(OWNER, `YES ${code}`);
-  assert.match(to(w.sent, OWNER).at(-1)!, /has expired, so nothing was sent/);
+  assert.match(to(w.sent, OWNER).at(-1)!, /expired, so nothing was sent/);
 });
 
 test('a decision during quiet hours waits for 8am unless the guest is still texting', async () => {
@@ -229,4 +233,10 @@ test('no approver on file: the request becomes an escalation', async () => {
   assert.equal(w.store.approvals.length, 0);
   assert.match(to(w.sent, OWNER)[0], /needs a decision, no approver set up/);
   assert.deepEqual(to(w.sent, TENANT), ['Let me check with the owner and get back to you shortly.']);
+});
+
+test('display names drop internal labels', async () => {
+  const { displayName } = await import('../src/approvals/service.js');
+  assert.equal(displayName('Jan (demo owner)', '+1'), 'Jan');
+  assert.equal(displayName(null, '+14165550000'), '+14165550000');
 });

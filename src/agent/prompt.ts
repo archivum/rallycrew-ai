@@ -39,8 +39,9 @@ export function buildSystem(
   stable += `\n## Knowledge\n<knowledge>\n${agent.knowledge.trim() || '(No knowledge has been added yet. Escalate anything you cannot answer from this conversation.)'}\n</knowledge>\n`;
 
   const persona = personaFor(agent.config, sender.roles, defaultPersona);
-  const who = sender.name
-    ? `${sender.name} (${sender.roles.length ? sender.roles.join(', ') : 'known contact'}), texting from ${sender.address}`
+  const shownName = sender.name?.replace(/\s*\([^)]*\)\s*/g, ' ').trim() || null;
+  const who = shownName
+    ? `${shownName} (${sender.roles.length ? sender.roles.join(', ') : 'known contact'}), texting from ${sender.address}`
     : `an unknown number, ${sender.address}. Don't assume who they are; ask for their name and property if it matters`;
   const isOwner = sender.roles.includes('owner');
   const local = new Intl.DateTimeFormat('en-CA', {
