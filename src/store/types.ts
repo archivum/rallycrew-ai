@@ -33,7 +33,38 @@ export interface AuditEntry {
   detail: Record<string, unknown>;
 }
 
+export interface AgentRecord {
+  clientName: string;
+  timezone: string;
+  template: string;
+  config: unknown;
+  knowledge: string;
+}
+
+export interface SenderRecord {
+  name: string | null;
+  roles: string[];
+}
+
+export interface OwnerRecord {
+  personId: string;
+  name: string;
+  phone: string | null;
+}
+
+export interface StoredMessage {
+  direction: 'in' | 'out';
+  body: string;
+}
+
 export interface Store {
+  loadAgent(clientId: string, agentId: string): Promise<AgentRecord | null>;
+  /** The person behind an address within this client, with their roles. */
+  findSender(clientId: string, address: string): Promise<SenderRecord | null>;
+  listOwners(clientId: string): Promise<OwnerRecord[]>;
+  /** Oldest first. */
+  recentMessages(clientId: string, conversationId: string, limit: number): Promise<StoredMessage[]>;
+  ensureConversation(channel: ChannelRecord, counterpart: string): Promise<string>;
   findChannel(type: ChannelType, address: string): Promise<ChannelRecord | null>;
   /** Stores an inbound message. Returns null when provider_message_id was already seen (webhook retry). */
   recordInbound(msg: InboundRecord): Promise<{ conversationId: string } | null>;

@@ -13,9 +13,11 @@
     "migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
     "seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "try-agent": "tsx --env-file-if-exists=.env scripts/try-agent.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@fastify/formbody": "^9.0.2",
     "fastify": "^5.12.8",
     "pg": "^8.23.1",
@@ -25,6 +27,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "pino": "^10.4.0",
     "typescript": "^7.0.2"
   }
 }

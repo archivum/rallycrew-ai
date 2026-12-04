@@ -1,6 +1,7 @@
 // Idempotent demo seed: client `lechi`, agent `lechi.pm`, SMS channel on SEED_TEST_NUMBER,
 // and SEED_OWNER_PHONE as the owner/approver.
 import pg from 'pg';
+import { KIRA_CONFIG, KIRA_KNOWLEDGE } from './seeds/lechi.js';
 
 const { DATABASE_URL, SEED_TEST_NUMBER, SEED_OWNER_PHONE } = process.env;
 const E164 = /^\+[1-9]\d{6,14}$/;
@@ -41,10 +42,15 @@ try {
     );
   }
 
+  // Profile and knowledge are only filled in when empty, so re-seeding never overwrites edits.
   const agent = await db.query<{ id: string }>(
-    `INSERT INTO agents (client_id, slug, template) VALUES ($1, 'pm', 'property_manager')
-     ON CONFLICT (client_id, slug) DO UPDATE SET template = EXCLUDED.template RETURNING id`,
-    [clientId],
+    `INSERT INTO agents (client_id, slug, template, config, knowledge) VALUES ($1, 'pm', 'property_manager', $2, $3)
+     ON CONFLICT (client_id, slug) DO UPDATE SET
+       template = EXCLUDED.template,
+       config = CASE WHEN agents.config = '{}'::jsonb THEN EXCLUDED.config ELSE agents.config END,
+       knowledge = CASE WHEN agents.knowledge = '' THEN EXCLUDED.knowledge ELSE agents.knowledge END
+     RETURNING id`,
+    [clientId, KIRA_CONFIG, KIRA_KNOWLEDGE],
   );
   const agentId = agent.rows[0].id;
 

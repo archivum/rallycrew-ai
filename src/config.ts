@@ -10,6 +10,7 @@ export interface Config {
   publicBaseUrl: string;
   twilioAccountSid: string;
   twilioAuthToken: string;
+  anthropicModel: string;
 }
 
 export function loadConfig(): Config {
@@ -20,5 +21,7 @@ export function loadConfig(): Config {
     publicBaseUrl: required('PUBLIC_BASE_URL').replace(/\/+$/, ''),
     twilioAccountSid: required('TWILIO_ACCOUNT_SID'),
     twilioAuthToken: required('TWILIO_AUTH_TOKEN'),
+    // The Anthropic SDK reads ANTHROPIC_API_KEY itself; fail fast if it's missing.
+    anthropicModel: (required('ANTHROPIC_API_KEY'), required('ANTHROPIC_MODEL')),
   };
 }

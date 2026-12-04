@@ -1,0 +1,172 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import pino from 'pino';
+import type Anthropic from '@anthropic-ai/sdk';
+import { handleInbound, toMessageParams, type CreateMessage } from '../src/agent/handle-inbound.js';
+import { buildSystem } from '../src/agent/prompt.js';
+import { allowedTools } from '../src/agent/templates.js';
+import { parseAgentConfig } from '../src/agent/config.js';
+import { makeStore, msg, toolUse, channel, OWNER, TENANT } from './helpers.js';
+
+const log = pino({ level: 'silent' });
+
+async function run(responses: (Anthropic.Beta.BetaMessage | Error)[], opts: { from?: string; body?: string; config?: unknown; owners?: boolean } = {}) {
+  const s = makeStore({ config: opts.config, owners: opts.owners });
+  const from = opts.from ?? TENANT;
+  const body = opts.body ?? 'When is garbage day?';
+  const inbound = await s.store.recordInbound({ channel, from, body, providerMessageId: 'SMin' });
+  const calls: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming[] = [];
+  const createMessage: CreateMessage = async (params) => {
+    calls.push(structuredClone(params));
+    const next = responses.shift();
+    if (!next) throw new Error('no more fake responses');
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  await handleInbound(
+    { store: s.store, sendMessage: s.sendMessage, createMessage, model: 'claude-sonnet-5-5', now: () => new Date('2026-12-04T15:00:00Z') },
+    { channel, conversationId: inbound!.conversationId, from, body, messageSid: 'SMin' },
+    log,
+  );
+  return { ...s, calls };
+}
+
+test('reply: answers the sender, stores and audits it', async () => {
+  const { sent, audits, calls, conversations } = await run([
+    msg([toolUse('reply', { text: 'Garbage day is Tuesday.' })]),
+  ]);
+  assert.deepEqual(sent.map((m) => [m.to, m.body]), [[TENANT, 'Garbage day is Tuesday.']]);
+  assert.equal(audits[0].action, 'send_message');
+  assert.equal(audits[0].clientId, 'cl1');
+  assert.deepEqual(conversations.get(`conv:${TENANT}`)?.at(-1), { direction: 'out', body: 'Garbage day is Tuesday.' });
+  // Request shape: model from config, fallbacks on, auto tool choice, history ends with the sender's text.
+  assert.equal(calls[0].model, 'claude-sonnet-5-5');
+  assert.equal(calls[0].fallbacks, 'default');
+  assert.deepEqual(calls[0].tool_choice, { type: 'auto' });
+  assert.deepEqual(calls[0].messages, [{ role: 'user', content: 'When is garbage day?' }]);
+  assert.equal(calls[0].metadata?.user_id, 'lechi.pm');
+  // Once a response went out the loop stops: no second, billed model call.
+  assert.equal(calls.length, 1);
+});
+
+test('escalate: texts the owner with a summary and sends the sender a holding message', async () => {
+  const { sent, audits, conversations } = await run(
+    [msg([toolUse('escalate_to_owner', { summary: 'URGENT: Sam (upper unit) reports a leaking ceiling.', message_to_sender: 'Thanks Sam, I have passed this on. Someone will follow up shortly.', urgent: true })]),
+     msg([], 'end_turn')],
+    { body: 'Water is dripping from my ceiling' },
+  );
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].to, OWNER);
+  assert.match(sent[0].body, /^URGENT \[lechi\.pm\] Kira escalated a message from Sam \(\+14165559999\): Sam \(upper unit\) reports a leaking ceiling\./);
+  assert.match(sent[0].body, /They wrote: "Water is dripping from my ceiling"/);
+  assert.equal(sent[1].to, TENANT);
+  assert.deepEqual(audits.map((a) => a.action), ['escalate_to_owner', 'send_message']);
+  // The owner's text lands in the owner's own conversation with Kira.
+  assert.equal(conversations.get(`conv:${OWNER}`)?.length, 1);
+});
+
+test('only one response per inbound message', async () => {
+  const { sent, calls } = await run([
+    msg([toolUse('reply', { text: 'one' }, 'a'), toolUse('reply', { text: 'two' }, 'b')]),
+    msg([], 'end_turn'),
+  ]);
+  assert.deepEqual(sent.map((m) => m.body), ['one']);
+  // The loop stops once a response went out.
+  assert.equal(calls.length, 1);
+});
+
+test('refusal falls back to escalation without running tools', async () => {
+  const { sent, audits } = await run([msg([toolUse('reply', { text: 'partial' })], 'refusal')]);
+  assert.equal(sent[0].to, OWNER);
+  assert.match(sent[0].body, /automatic: model stopped with refusal/);
+  assert.equal(sent[1].to, TENANT);
+  assert.ok(!sent.some((m) => m.body === 'partial'));
+  assert.equal(audits.find((a) => a.action === 'send_message')?.detail.tool, 'fallback');
+});
+
+test('an API error falls back to escalation', async () => {
+  const { sent } = await run([new Error('boom')]);
+  assert.deepEqual(sent.map((m) => m.to), [OWNER, TENANT]);
+});
+
+test('a text-only turn gets one reminder, then the tool call goes through', async () => {
+  const { sent, calls } = await run([
+    msg([{ type: 'text', text: 'Which unit are you in?' }], 'end_turn'),
+    msg([toolUse('reply', { text: 'Which unit are you in?' })]),
+  ]);
+  assert.deepEqual(sent.map((m) => [m.to, m.body]), [[TENANT, 'Which unit are you in?']]);
+  assert.match(calls[1].messages.at(-1)!.content as string, /Platform notice/);
+});
+
+test('two text-only turns fall back to escalation', async () => {
+  const { sent } = await run([
+    msg([{ type: 'text', text: 'a' }], 'end_turn'),
+    msg([{ type: 'text', text: 'b' }], 'end_turn'),
+  ]);
+  assert.deepEqual(sent.map((m) => m.to), [OWNER, TENANT]);
+});
+
+test('invalid tool input is returned as an error, not executed', async () => {
+  const { sent, calls } = await run([
+    msg([toolUse('reply', { text: '   ' })]),
+    msg([toolUse('reply', { text: 'Tuesday.' }, 'tu2')]),
+  ]);
+  assert.deepEqual(sent.map((m) => m.body), ['Tuesday.']);
+  const result = (calls[1].messages.at(-1)!.content as Anthropic.Beta.BetaToolResultBlockParam[])[0];
+  assert.equal(result.is_error, true);
+});
+
+test('the owner texting is never escalated to themselves', async () => {
+  const { sent } = await run(
+    [msg([toolUse('escalate_to_owner', { summary: 's', message_to_sender: 'Passed on.', urgent: false })]), msg([], 'end_turn')],
+    { from: OWNER },
+  );
+  assert.deepEqual(sent.map((m) => m.to), [OWNER]);
+  assert.equal(sent[0].body, 'Passed on.');
+});
+
+test('missing owner phone is audited instead of silently dropped', async () => {
+  const { audits } = await run(
+    [msg([toolUse('escalate_to_owner', { summary: 's', message_to_sender: 'Passed on.', urgent: false })]), msg([], 'end_turn')],
+    { owners: false },
+  );
+  assert.ok(audits.some((a) => a.action === 'escalation_undelivered'));
+});
+
+test('history becomes alternating turns that start and end with the sender', () => {
+  assert.deepEqual(
+    toMessageParams([
+      { direction: 'out', body: 'welcome' },
+      { direction: 'in', body: 'hi' },
+      { direction: 'in', body: 'are you there?' },
+      { direction: 'out', body: 'yes' },
+      { direction: 'in', body: 'garbage day?' },
+    ]),
+    [
+      { role: 'user', content: 'hi\n\nare you there?' },
+      { role: 'assistant', content: 'yes' },
+      { role: 'user', content: 'garbage day?' },
+    ],
+  );
+});
+
+test('persona: default name, role-specific name, personality and AI disclosure rule', () => {
+  const config = parseAgentConfig({ persona_name: 'Kira', persona_by_role: { owner: 'Le Chi Assistant' }, personality: 'Calm and practical.' });
+  const agent = { clientName: 'Le Chi', timezone: 'America/Toronto', template: 'property_manager', config, knowledge: 'K' };
+  const now = new Date('2026-12-04T15:00:00Z');
+  const [stable, tenantCtx] = buildSystem(agent, { address: TENANT, name: 'Sam', roles: ['tenant'] }, now);
+  const [, ownerCtx] = buildSystem(agent, { address: OWNER, name: 'Jan', roles: ['owner'] }, now);
+  assert.match(stable.text, /You are Kira, the property management assistant for Le Chi/);
+  assert.match(stable.text, /Never claim or imply you are a human/);
+  assert.match(stable.text, /## Personality\nCalm and practical\./);
+  assert.ok(stable.cache_control, 'stable block is cached');
+  assert.match(tenantCtx.text, /your name is Kira/);
+  assert.match(ownerCtx.text, /your name is Le Chi Assistant/);
+  assert.match(tenantCtx.text, /10:00 a\.m\./); // 15:00Z is 10am in Toronto
+});
+
+test('agent tools can only narrow the template, and escalation is always kept', () => {
+  assert.deepEqual(allowedTools('property_manager'), ['reply', 'escalate_to_owner']);
+  assert.deepEqual(allowedTools('property_manager', ['reply', 'send_money']), ['reply', 'escalate_to_owner']);
+  assert.deepEqual(allowedTools('property_manager', []), ['escalate_to_owner']);
+});

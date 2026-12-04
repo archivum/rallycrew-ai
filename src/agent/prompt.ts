@@ -1,0 +1,57 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { personaFor, type AgentConfig } from './config.js';
+import { templateText } from './templates.js';
+
+export interface AgentContext {
+  clientName: string;
+  timezone: string;
+  template: string;
+  config: AgentConfig;
+  knowledge: string;
+}
+
+export interface SenderContext {
+  address: string;
+  name: string | null;
+  roles: string[];
+}
+
+/**
+ * Two system blocks. The first (template, rules, knowledge) only changes when the agent's
+ * config does, so it carries the cache breakpoint. The second varies per request
+ * (persona for this sender, who they are, the time) and sits after it.
+ */
+export function buildSystem(agent: AgentContext, sender: SenderContext, now: Date): Anthropic.Beta.BetaTextBlockParam[] {
+  const defaultPersona = agent.config.persona_name ?? `the ${agent.clientName} assistant`;
+  let stable = templateText(agent.template)
+    .replaceAll('{persona}', defaultPersona)
+    .replaceAll('{business}', agent.clientName);
+  if (agent.config.personality) stable += `\n## Personality\n${agent.config.personality}\n`;
+  if (agent.config.tone) stable += `\n## Tone\n${agent.config.tone}\n`;
+  if (agent.config.rules?.length) stable += `\n## Additional rules from ${agent.clientName}\n${agent.config.rules.map((r) => `- ${r}`).join('\n')}\n`;
+  stable += `\n## Knowledge\n<knowledge>\n${agent.knowledge.trim() || '(No knowledge has been added yet. Escalate anything you cannot answer from this conversation.)'}\n</knowledge>\n`;
+
+  const persona = personaFor(agent.config, sender.roles, defaultPersona);
+  const who = sender.name
+    ? `${sender.name} (${sender.roles.length ? sender.roles.join(', ') : 'known contact'}), texting from ${sender.address}`
+    : `an unknown number, ${sender.address}. Don't assume who they are; ask for their name and property if it matters`;
+  const isOwner = sender.roles.includes('owner');
+  const local = new Intl.DateTimeFormat('en-CA', {
+    timeZone: agent.timezone, dateStyle: 'full', timeStyle: 'short',
+  }).format(now);
+
+  const perRequest = [
+    `## This conversation`,
+    `- In this conversation your name is ${persona}.`,
+    `- You are talking with ${who}.`,
+    isOwner
+      ? `- This is the owner. Answer their questions directly; escalate_to_owner is pointless here, so just reply.`
+      : null,
+    `- Current local time for ${agent.clientName}: ${local} (${agent.timezone}).`,
+  ].filter(Boolean).join('\n');
+
+  return [
+    { type: 'text', text: stable, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: perRequest },
+  ];
+}

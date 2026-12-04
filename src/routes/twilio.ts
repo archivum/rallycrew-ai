@@ -1,18 +1,26 @@
 import type { FastifyInstance } from 'fastify';
-import type { SendMessage } from '../channels/index.js';
 import type { Store } from '../store/types.js';
+import type { InboundJob } from '../agent/handle-inbound.js';
 import { isValidTwilioSignature, type AuthTokenResolver } from '../twilio/signature.js';
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 
 export interface TwilioRouteDeps {
   store: Store;
-  sendMessage: SendMessage;
   resolveAuthToken: AuthTokenResolver;
   publicBaseUrl: string;
+  /** Runs the agent for a stored inbound message. */
+  onInbound: (job: InboundJob, log: FastifyInstance['log']) => Promise<void>;
+  /**
+   * Twilio gives a webhook ~15s; an agent turn can take longer. So we acknowledge
+   * immediately and run the agent after. Tests swap this to await the work.
+   */
+  runInBackground?: (work: () => Promise<void>) => void;
 }
 
 export async function twilioRoutes(app: FastifyInstance, deps: TwilioRouteDeps) {
+  const runInBackground = deps.runInBackground ?? ((work) => void work());
+
   app.post('/webhooks/twilio/sms', async (req, reply) => {
     const params = (req.body ?? {}) as Record<string, string>;
     const signature = req.headers['x-twilio-signature'] as string | undefined;
@@ -34,9 +42,7 @@ export async function twilioRoutes(app: FastifyInstance, deps: TwilioRouteDeps) 
       return EMPTY_TWIML;
     }
 
-    const tag = `${channel.clientSlug}.${channel.agentSlug}`;
-    const log = req.log.child({ client_id: channel.clientId, agent: tag });
-
+    const log = req.log.child({ client_id: channel.clientId, agent: `${channel.clientSlug}.${channel.agentSlug}` });
     const inbound = await deps.store.recordInbound({ channel, from, body, providerMessageId: messageSid });
     if (!inbound) {
       log.info({ messageSid }, 'duplicate inbound sms ignored');
@@ -44,29 +50,10 @@ export async function twilioRoutes(app: FastifyInstance, deps: TwilioRouteDeps) 
     }
     log.info({ messageSid }, 'inbound sms');
 
-    // Milestone 1: echo. Milestone 2 replaces this with the agent loop.
-    const echo = `Echo: ${body}`;
-    const sent = await deps.sendMessage({
-      channel: 'sms',
-      from: channel.address,
-      to: from,
-      body: echo,
-      providerRef: channel.providerRef,
-    });
-    await deps.store.recordOutbound({
-      clientId: channel.clientId,
-      conversationId: inbound.conversationId,
-      body: echo,
-      providerMessageId: sent.providerMessageId,
-    });
-    await deps.store.audit({
-      clientId: channel.clientId,
-      agentId: channel.agentId,
-      action: 'send_message',
-      detail: { channel: 'sms', to: from, provider_message_id: sent.providerMessageId, reason: 'echo', in_reply_to: messageSid },
-    });
-    log.info({ sid: sent.providerMessageId }, 'echo sent');
-
+    const job: InboundJob = { channel, conversationId: inbound.conversationId, from, body, messageSid };
+    runInBackground(() =>
+      deps.onInbound(job, log).catch((err) => log.error({ err, messageSid }, 'inbound processing failed')),
+    );
     return EMPTY_TWIML;
   });
 }

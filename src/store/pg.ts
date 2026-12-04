@@ -4,6 +4,63 @@ import type { AuditEntry, ChannelRecord, InboundRecord, OutboundRecord, Store } 
 
 export function createPgStore(pool: pg.Pool): Store {
   return {
+    async loadAgent(clientId, agentId) {
+      const { rows } = await pool.query(
+        `SELECT c.legal_name, c.timezone, a.template, a.config, a.knowledge
+           FROM agents a JOIN clients c ON c.id = a.client_id
+          WHERE a.id = $1 AND a.client_id = $2`,
+        [agentId, clientId],
+      );
+      const r = rows[0];
+      return r ? { clientName: r.legal_name, timezone: r.timezone, template: r.template, config: r.config, knowledge: r.knowledge } : null;
+    },
+
+    async findSender(clientId, address) {
+      const { rows } = await pool.query<{ name: string; roles: string[] }>(
+        `SELECT p.name, array_agg(cp.role ORDER BY cp.role) AS roles
+           FROM people p JOIN client_people cp ON cp.person_id = p.id
+          WHERE cp.client_id = $1 AND (p.phone = $2 OR lower(p.email) = lower($2))
+          GROUP BY p.id, p.name LIMIT 1`,
+        [clientId, address],
+      );
+      return rows[0] ? { name: rows[0].name, roles: rows[0].roles } : null;
+    },
+
+    async listOwners(clientId) {
+      const { rows } = await pool.query(
+        `SELECT DISTINCT p.id, p.name, p.phone
+           FROM people p JOIN client_people cp ON cp.person_id = p.id
+          WHERE cp.client_id = $1 AND cp.role = 'owner'`,
+        [clientId],
+      );
+      return rows.map((r) => ({ personId: r.id, name: r.name, phone: r.phone }));
+    },
+
+    async recentMessages(clientId, conversationId, limit) {
+      const { rows } = await pool.query(
+        `SELECT direction, body FROM (
+           SELECT direction, body, created_at FROM messages
+            WHERE client_id = $1 AND conversation_id = $2
+            ORDER BY created_at DESC LIMIT $3) m
+         ORDER BY created_at ASC`,
+        [clientId, conversationId, limit],
+      );
+      return rows.map((r) => ({ direction: r.direction, body: r.body }));
+    },
+
+    async ensureConversation(channel, counterpart) {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO conversations (client_id, agent_id, channel_id, counterpart, person_id)
+         VALUES ($1, $2, $3, $4,
+                 (SELECT p.id FROM people p JOIN client_people cp ON cp.person_id = p.id
+                   WHERE cp.client_id = $1 AND p.phone = $4 LIMIT 1))
+         ON CONFLICT (channel_id, counterpart) DO UPDATE SET counterpart = EXCLUDED.counterpart
+         RETURNING id`,
+        [channel.clientId, channel.agentId, channel.id, counterpart],
+      );
+      return rows[0].id;
+    },
+
     async findChannel(type: ChannelType, address: string) {
       const { rows } = await pool.query(
         `SELECT ch.id, ch.client_id, c.slug AS client_slug, ch.agent_id, a.slug AS agent_slug,

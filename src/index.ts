@@ -5,13 +5,33 @@ import { createPgStore } from './store/pg.js';
 import { createSendMessage } from './channels/index.js';
 import { createTwilioSender } from './channels/twilio.js';
 import { createAuthTokenResolver } from './twilio/signature.js';
+import Anthropic from '@anthropic-ai/sdk';
+import { handleInbound } from './agent/handle-inbound.js';
 
 const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
+const store = createPgStore(pool);
+const sendMessage = createSendMessage({ sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken) });
+const anthropic = new Anthropic({ timeout: 60_000 });
+const agentDeps = {
+  store,
+  sendMessage,
+  model: config.anthropicModel,
+  createMessage: (params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming) => anthropic.beta.messages.create(params),
+};
+
+// Agent runs happen after the webhook returns. Track them so a redeploy (SIGTERM) waits for them.
+const inFlight = new Set<Promise<void>>();
+const runInBackground = (work: () => Promise<void>) => {
+  const p = work().finally(() => inFlight.delete(p));
+  inFlight.add(p);
+};
+
 const app = await buildServer({
-  store: createPgStore(pool),
-  sendMessage: createSendMessage({ sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken) }),
+  store,
+  runInBackground,
+  onInbound: (job, log) => handleInbound(agentDeps, job, log),
   resolveAuthToken: createAuthTokenResolver(config.twilioAccountSid, config.twilioAuthToken),
   publicBaseUrl: config.publicBaseUrl,
   healthCheck: async () => {
@@ -21,6 +41,7 @@ const app = await buildServer({
 
 const shutdown = async () => {
   await app.close();
+  await Promise.allSettled([...inFlight]);
   await pool.end();
   process.exit(0);
 };

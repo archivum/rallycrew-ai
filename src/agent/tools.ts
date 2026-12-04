@@ -1,0 +1,62 @@
+import type Anthropic from '@anthropic-ai/sdk';
+
+export const AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
+  {
+    name: 'reply',
+    description:
+      'Send a text message back to the person you are talking with, on the same channel. Use this to answer questions you can answer from the knowledge, or to ask a clarifying question. Plain text, short, no markdown.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The message to send, plain text, ideally under 300 characters.' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
+    name: 'escalate_to_owner',
+    description:
+      'Hand the conversation to a person. Texts the owner a summary and sends the sender a short holding message. Use for anything involving money, damage, legal matters, complaints, emergencies, maintenance requests once you have the details, or anything you cannot answer from the knowledge. Do not also call reply for the same message.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description: 'For the owner: who is asking, about what, and anything they need to act (property, unit, urgency). One to three sentences.',
+        },
+        message_to_sender: {
+          type: 'string',
+          description: 'Holding message for the sender, e.g. that you have passed this on and a person will follow up. Must not answer the escalated question or promise outcomes or times.',
+        },
+        urgent: { type: 'boolean', description: 'True for emergencies or anything time-critical.' },
+      },
+      required: ['summary', 'message_to_sender', 'urgent'],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+];
+
+export type ToolCall =
+  | { name: 'reply'; input: { text: string } }
+  | { name: 'escalate_to_owner'; input: { summary: string; message_to_sender: string; urgent: boolean } };
+
+/** Validates a tool_use block's input. Returns null when it is unusable. */
+export function parseToolCall(block: Anthropic.Beta.BetaToolUseBlock): ToolCall | null {
+  const input = block.input as Record<string, unknown> | null;
+  if (!input || typeof input !== 'object') return null;
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  if (block.name === 'reply') {
+    const text = s(input.text);
+    return text ? { name: 'reply', input: { text } } : null;
+  }
+  if (block.name === 'escalate_to_owner') {
+    const summary = s(input.summary);
+    const message = s(input.message_to_sender);
+    if (!summary || !message) return null;
+    return { name: 'escalate_to_owner', input: { summary, message_to_sender: message, urgent: input.urgent === true } };
+  }
+  return null;
+}
