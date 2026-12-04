@@ -26,7 +26,15 @@ export interface InboundJob {
   from: string;
   body: string;
   messageSid: string;
+  /**
+   * When true (default), the agent drops its draft if a newer text arrives before it sends,
+   * so the next run answers everything at once. The scheduler turns this off after a couple
+   * of restarts so someone who keeps texting still gets an answer.
+   */
+  canSupersede?: boolean;
 }
+
+export type RunResult = 'done' | 'superseded';
 
 const MAX_TURNS = 4;
 const HISTORY_LIMIT = 20;
@@ -37,7 +45,7 @@ const GENERIC_HOLDING = 'Thanks for your message. I have passed it to the team a
 // Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
 const FALLBACK_CAPABLE = /^claude-(fable-5-[12]|opus-5(-5)?|sonnet-5-5)$/;
 
-export async function handleInbound(deps: AgentDeps, job: InboundJob, log: FastifyBaseLogger): Promise<void> {
+export async function handleInbound(deps: AgentDeps, job: InboundJob, log: FastifyBaseLogger): Promise<RunResult> {
   const { store } = deps;
   const { channel } = job;
   const tag = `${channel.clientSlug}.${channel.agentSlug}`;
@@ -49,6 +57,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   const personaName = config.persona_name ?? 'the assistant';
 
   let responded = false;
+  let superseded = false;
   let quotedBody = job.body;
   let historyAsOf: Date | undefined;
 
@@ -92,8 +101,20 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     await sendToSender(GENERIC_HOLDING, 'fallback');
   };
 
+  /** A newer text arrived after the history was read: this draft would talk past it. */
+  const newerTextArrived = async () => {
+    if (job.canSupersede === false || !historyAsOf) return false;
+    const last = await store.lastInboundAt(channel.clientId, job.conversationId);
+    return !!last && last > historyAsOf;
+  };
+
   const execute = async (call: ToolCall): Promise<string> => {
     if (responded) return 'Not sent: this message already got a response. End your turn.';
+    const urgent = call.name === 'escalate_to_owner' && call.input.urgent;
+    if (!urgent && (await newerTextArrived())) {
+      superseded = true;
+      return 'Not sent: the sender texted again. End your turn.';
+    }
     if (call.name === 'reply') {
       await sendToSender(call.input.text, 'reply');
     } else if (call.name === 'request_approval') {
@@ -139,7 +160,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     );
 
     let nudged = false;
-    for (let turn = 0; turn < MAX_TURNS && !responded; turn++) {
+    for (let turn = 0; turn < MAX_TURNS && !responded && !superseded; turn++) {
       const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
         model: deps.model,
         max_tokens: 4096,
@@ -160,7 +181,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') {
         // A refusal or truncation can cut a tool call off mid-input: never run that turn's tools.
         await fallbackEscalation(`model stopped with ${response.stop_reason}`);
-        return;
+        return 'done';
       }
 
       const toolUses = response.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
@@ -186,6 +207,11 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       messages.push({ role: 'user', content: results });
     }
 
+    if (superseded) {
+      log.info({ client_id: channel.clientId, agent: tag }, 'draft dropped: sender texted again');
+      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'draft_superseded', detail: { in_reply_to: job.messageSid } });
+      return 'superseded';
+    }
     if (!responded) await fallbackEscalation('agent produced no response');
   } catch (err) {
     log.error({ client_id: channel.clientId, agent: tag, err }, 'agent run failed');
@@ -197,6 +223,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       }
     }
   }
+  return 'done';
 }
 
 /** Stored messages become alternating turns: inbound = user, outbound = assistant. Must start with a user turn. */

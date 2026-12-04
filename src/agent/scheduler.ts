@@ -1,12 +1,15 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { InboundJob } from './handle-inbound.js';
+import type { InboundJob, RunResult } from './handle-inbound.js';
+
+/** After this many dropped drafts in a row, the next run sends whatever it writes. */
+const MAX_SUPERSEDES = 2;
 
 export interface SchedulerOptions {
   /** Quiet period: the agent runs once the sender has been silent this long. */
   delayMs: number;
   /** Upper bound on waiting since the first unanswered text, so a long burst still gets an answer. */
   maxWaitMs: number;
-  run: (job: InboundJob, log: FastifyBaseLogger) => Promise<void>;
+  run: (job: InboundJob, log: FastifyBaseLogger) => Promise<RunResult | void>;
 }
 
 interface Slot {
@@ -17,6 +20,8 @@ interface Slot {
   running: Promise<void> | null;
   /** A text arrived while the agent was running: run once more afterwards. */
   dirty: boolean;
+  /** Drafts dropped in a row because the sender kept texting. */
+  supersedes: number;
 }
 
 /**
@@ -35,7 +40,7 @@ export class ConversationScheduler {
     const now = Date.now();
     let slot = this.slots.get(key);
     if (!slot) {
-      slot = { job, log, firstAt: now, timer: null, running: null, dirty: false };
+      slot = { job, log, firstAt: now, timer: null, running: null, dirty: false, supersedes: 0 };
       this.slots.set(key, slot);
     } else {
       slot.job = job;
@@ -58,9 +63,13 @@ export class ConversationScheduler {
     const slot = this.slots.get(key);
     if (!slot || slot.running) return;
     slot.timer = null;
-    const { job, log } = slot;
+    const { log } = slot;
+    const job = { ...slot.job, canSupersede: slot.supersedes < MAX_SUPERSEDES };
     slot.running = this.opts
       .run(job, log)
+      .then((result) => {
+        slot.supersedes = result === 'superseded' ? slot.supersedes + 1 : 0;
+      })
       .catch((err) => log.error({ err, conversationId: key }, 'scheduled agent run failed'))
       .finally(() => {
         slot.running = null;
@@ -69,7 +78,8 @@ export class ConversationScheduler {
           slot.dirty = false;
           slot.firstAt = Date.now();
           this.arm(key, slot);
-        } else {
+        } else if (!slot.timer) {
+          // Keep the slot if a text armed a new timer while this run was starting.
           this.slots.delete(key);
         }
       });

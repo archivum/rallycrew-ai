@@ -185,7 +185,7 @@ test('escalation quotes every unanswered text from a burst', async () => {
   assert.match(s.sent[0].body, /They wrote: "hey \/ the heat is off"/);
 });
 
-test('a text that arrives while Kira is replying sorts after her reply', async () => {
+test('when a draft is sent anyway, a text that arrived mid-reply sorts after it', async () => {
   const s = makeStore();
   const first = await s.store.recordInbound({ channel, from: TENANT, body: 'hey', providerMessageId: 'a' });
   const seen: Anthropic.Beta.BetaMessageParam[][] = [];
@@ -200,7 +200,7 @@ test('a text that arrives while Kira is replying sorts after her reply', async (
   // Run 1: while the model is thinking, a second text arrives.
   await handleInbound(
     deps(async () => { await s.store.recordInbound({ channel, from: TENANT, body: "what's your name?", providerMessageId: 'b' }); }, 'Hi Sam!'),
-    { channel, conversationId: first!.conversationId, from: TENANT, body: 'hey', messageSid: 'a' }, log,
+    { channel, conversationId: first!.conversationId, from: TENANT, body: 'hey', messageSid: 'a', canSupersede: false }, log,
   );
   // Run 2 (the scheduler's follow-up) sees the reply first, then the new question.
   await handleInbound(
@@ -212,4 +212,42 @@ test('a text that arrives while Kira is replying sorts after her reply', async (
     { role: 'assistant', content: 'Hi Sam!' },
     { role: 'user', content: "what's your name?" },
   ]);
+});
+
+test('a text that arrives before the reply is sent drops the draft', async () => {
+  const s = makeStore();
+  const first = await s.store.recordInbound({ channel, from: TENANT, body: 'Any chance we can bc ueckout later', providerMessageId: 'a' });
+  const result = await handleInbound(
+    { store: s.store, sendMessage: s.sendMessage, model: 'claude-sonnet-5-5',
+      createMessage: async () => {
+        await s.store.recordInbound({ channel, from: TENANT, body: 'Checkout later', providerMessageId: 'b' });
+        return msg([toolUse('reply', { text: 'Which day?' })]);
+      } },
+    { channel, conversationId: first!.conversationId, from: TENANT, body: 'Any chance we can bc ueckout later', messageSid: 'a' },
+    log,
+  );
+  assert.equal(result, 'superseded');
+  assert.equal(s.sent.length, 0, 'nothing sent, no fallback');
+  assert.ok(s.audits.some((a) => a.action === 'draft_superseded'));
+});
+
+test('with canSupersede off, or for urgent escalations, the reply goes out anyway', async () => {
+  for (const [reply, canSupersede] of [
+    [toolUse('reply', { text: 'Which day?' }), false],
+    [toolUse('escalate_to_owner', { summary: 'Gas smell.', message_to_sender: 'Leave now and call 911.', urgent: true }), true],
+  ] as const) {
+    const s = makeStore();
+    const first = await s.store.recordInbound({ channel, from: TENANT, body: 'hi', providerMessageId: 'a' });
+    const result = await handleInbound(
+      { store: s.store, sendMessage: s.sendMessage, model: 'claude-sonnet-5-5',
+        createMessage: async () => {
+          await s.store.recordInbound({ channel, from: TENANT, body: 'more', providerMessageId: 'b' });
+          return msg([reply]);
+        } },
+      { channel, conversationId: first!.conversationId, from: TENANT, body: 'hi', messageSid: 'a', canSupersede },
+      log,
+    );
+    assert.equal(result, 'done');
+    assert.ok(s.sent.some((m) => m.to === TENANT));
+  }
 });

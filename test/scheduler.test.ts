@@ -58,3 +58,20 @@ test('drain answers waiting conversations immediately', async () => {
   await s.drain();
   assert.deepEqual(runs, ['pending']);
 });
+
+test('a superseded draft reruns, and after two in a row the next run may not supersede', async () => {
+  const flags: (boolean | undefined)[] = [];
+  let s!: ConversationScheduler;
+  s = new ConversationScheduler({
+    delayMs: 5, maxWaitMs: 1000,
+    run: async (j) => {
+      flags.push(j.canSupersede);
+      // The sender keeps texting while each draft is written.
+      if (j.canSupersede) { s.schedule(job(`more${flags.length}`), log); return 'superseded'; }
+      return 'done';
+    },
+  });
+  s.schedule(job('a'), log);
+  await wait(150);
+  assert.deepEqual(flags, [true, true, false]);
+});
