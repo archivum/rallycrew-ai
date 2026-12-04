@@ -38,14 +38,14 @@ export function createPgStore(pool: pg.Pool): Store {
 
     async recentMessages(clientId, conversationId, limit) {
       const { rows } = await pool.query(
-        `SELECT direction, body FROM (
-           SELECT direction, body, created_at FROM messages
-            WHERE client_id = $1 AND conversation_id = $2
-            ORDER BY created_at DESC LIMIT $3) m
-         ORDER BY created_at ASC`,
+        `SELECT clock_timestamp() AS as_of,
+                COALESCE((SELECT json_agg(json_build_object('direction', direction, 'body', body) ORDER BY created_at, id)
+                            FROM (SELECT direction, body, created_at, id FROM messages
+                                   WHERE client_id = $1 AND conversation_id = $2
+                                   ORDER BY created_at DESC LIMIT $3) m), '[]'::json) AS messages`,
         [clientId, conversationId, limit],
       );
-      return rows.map((r) => ({ direction: r.direction, body: r.body }));
+      return { messages: rows[0].messages, asOf: rows[0].as_of };
     },
 
     async ensureConversation(channel, counterpart) {
@@ -121,13 +121,13 @@ export function createPgStore(pool: pg.Pool): Store {
       }
     },
 
-    async recordOutbound({ clientId, conversationId, body, providerMessageId }: OutboundRecord) {
+    async recordOutbound({ clientId, conversationId, body, providerMessageId, at }: OutboundRecord) {
       await pool.query(
         `WITH m AS (
-           INSERT INTO messages (client_id, conversation_id, direction, body, provider_message_id)
-           VALUES ($1, $2, 'out', $3, $4))
+           INSERT INTO messages (client_id, conversation_id, direction, body, provider_message_id, created_at)
+           VALUES ($1, $2, 'out', $3, $4, COALESCE($5, now())))
          UPDATE conversations SET last_message_at = now() WHERE id = $2 AND client_id = $1`,
-        [clientId, conversationId, body, providerMessageId],
+        [clientId, conversationId, body, providerMessageId, at ?? null],
       );
     },
 

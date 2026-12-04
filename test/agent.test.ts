@@ -170,3 +170,45 @@ test('agent tools can only narrow the template, and escalation is always kept', 
   assert.deepEqual(allowedTools('property_manager', ['reply', 'send_money']), ['reply', 'escalate_to_owner']);
   assert.deepEqual(allowedTools('property_manager', []), ['escalate_to_owner']);
 });
+
+test('escalation quotes every unanswered text from a burst', async () => {
+  const s = makeStore();
+  await s.store.recordInbound({ channel, from: TENANT, body: 'hey', providerMessageId: 'a' });
+  const inbound = await s.store.recordInbound({ channel, from: TENANT, body: 'the heat is off', providerMessageId: 'b' });
+  await handleInbound(
+    { store: s.store, sendMessage: s.sendMessage, model: 'claude-sonnet-5-5',
+      createMessage: async () => msg([toolUse('escalate_to_owner', { summary: 'No heat.', message_to_sender: 'Passed on.', urgent: true })]) },
+    { channel, conversationId: inbound!.conversationId, from: TENANT, body: 'the heat is off', messageSid: 'b' },
+    log,
+  );
+  assert.match(s.sent[0].body, /They wrote: "hey \/ the heat is off"/);
+});
+
+test('a text that arrives while Kira is replying sorts after her reply', async () => {
+  const s = makeStore();
+  const first = await s.store.recordInbound({ channel, from: TENANT, body: 'hey', providerMessageId: 'a' });
+  const seen: Anthropic.Beta.BetaMessageParam[][] = [];
+  const deps = (respond: () => Promise<void>, text: string) => ({
+    store: s.store, sendMessage: s.sendMessage, model: 'claude-sonnet-5-5',
+    createMessage: async (p: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming) => {
+      seen.push(structuredClone(p.messages));
+      await respond();
+      return msg([toolUse('reply', { text })]);
+    },
+  });
+  // Run 1: while the model is thinking, a second text arrives.
+  await handleInbound(
+    deps(async () => { await s.store.recordInbound({ channel, from: TENANT, body: "what's your name?", providerMessageId: 'b' }); }, 'Hi Sam!'),
+    { channel, conversationId: first!.conversationId, from: TENANT, body: 'hey', messageSid: 'a' }, log,
+  );
+  // Run 2 (the scheduler's follow-up) sees the reply first, then the new question.
+  await handleInbound(
+    deps(async () => {}, "I'm Kira."),
+    { channel, conversationId: first!.conversationId, from: TENANT, body: "what's your name?", messageSid: 'b' }, log,
+  );
+  assert.deepEqual(seen[1], [
+    { role: 'user', content: 'hey' },
+    { role: 'assistant', content: 'Hi Sam!' },
+    { role: 'user', content: "what's your name?" },
+  ]);
+});

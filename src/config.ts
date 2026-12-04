@@ -11,6 +11,8 @@ export interface Config {
   twilioAccountSid: string;
   twilioAuthToken: string;
   anthropicModel: string;
+  replyDelayMs: number;
+  replyMaxWaitMs: number;
 }
 
 export function loadConfig(): Config {
@@ -23,5 +25,7 @@ export function loadConfig(): Config {
     twilioAuthToken: required('TWILIO_AUTH_TOKEN'),
     // The Anthropic SDK reads ANTHROPIC_API_KEY itself; fail fast if it's missing.
     anthropicModel: (required('ANTHROPIC_API_KEY'), required('ANTHROPIC_MODEL')),
+    replyDelayMs: Number(process.env.REPLY_DELAY_MS ?? 8000),
+    replyMaxWaitMs: Number(process.env.REPLY_MAX_WAIT_MS ?? 30000),
   };
 }

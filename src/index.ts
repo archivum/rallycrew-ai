@@ -7,6 +7,7 @@ import { createTwilioSender } from './channels/twilio.js';
 import { createAuthTokenResolver } from './twilio/signature.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { handleInbound } from './agent/handle-inbound.js';
+import { ConversationScheduler } from './agent/scheduler.js';
 
 const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
@@ -28,10 +29,17 @@ const runInBackground = (work: () => Promise<void>) => {
   inFlight.add(p);
 };
 
+// Wait for a quiet period so staggered texts get one reply.
+const scheduler = new ConversationScheduler({
+  delayMs: config.replyDelayMs,
+  maxWaitMs: config.replyMaxWaitMs,
+  run: (job, log) => handleInbound(agentDeps, job, log),
+});
+
 const app = await buildServer({
   store,
   runInBackground,
-  onInbound: (job, log) => handleInbound(agentDeps, job, log),
+  onInbound: async (job, log) => scheduler.schedule(job, log),
   resolveAuthToken: createAuthTokenResolver(config.twilioAccountSid, config.twilioAuthToken),
   publicBaseUrl: config.publicBaseUrl,
   healthCheck: async () => {
@@ -42,6 +50,7 @@ const app = await buildServer({
 const shutdown = async () => {
   await app.close();
   await Promise.allSettled([...inFlight]);
+  await scheduler.drain();
   await pool.end();
   process.exit(0);
 };

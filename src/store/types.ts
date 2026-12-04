@@ -24,6 +24,11 @@ export interface OutboundRecord {
   conversationId: string;
   body: string;
   providerMessageId: string;
+  /**
+   * Where the message sits in the conversation. A reply is placed at the moment the agent
+   * read the history, so texts that arrived while it was writing sort after it.
+   */
+  at?: Date;
 }
 
 export interface AuditEntry {
@@ -62,8 +67,8 @@ export interface Store {
   /** The person behind an address within this client, with their roles. */
   findSender(clientId: string, address: string): Promise<SenderRecord | null>;
   listOwners(clientId: string): Promise<OwnerRecord[]>;
-  /** Oldest first. */
-  recentMessages(clientId: string, conversationId: string, limit: number): Promise<StoredMessage[]>;
+  /** Oldest first, plus the database time the history was read at. */
+  recentMessages(clientId: string, conversationId: string, limit: number): Promise<{ messages: StoredMessage[]; asOf: Date }>;
   ensureConversation(channel: ChannelRecord, counterpart: string): Promise<string>;
   findChannel(type: ChannelType, address: string): Promise<ChannelRecord | null>;
   /** Stores an inbound message. Returns null when provider_message_id was already seen (webhook retry). */

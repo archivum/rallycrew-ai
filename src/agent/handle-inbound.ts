@@ -48,11 +48,13 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   const personaName = config.persona_name ?? 'the assistant';
 
   let responded = false;
+  let quotedBody = job.body;
+  let historyAsOf: Date | undefined;
 
   /** Send to the sender in this conversation, store it and audit it. */
   const sendToSender = async (text: string, tool: string) => {
     const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: job.from, body: text, providerRef: channel.providerRef });
-    await store.recordOutbound({ clientId: channel.clientId, conversationId: job.conversationId, body: text, providerMessageId: sent.providerMessageId });
+    await store.recordOutbound({ clientId: channel.clientId, conversationId: job.conversationId, body: text, providerMessageId: sent.providerMessageId, at: historyAsOf });
     await store.audit({
       clientId: channel.clientId, agentId: channel.agentId, action: 'send_message',
       detail: { tool, channel: channel.type, to: job.from, provider_message_id: sent.providerMessageId, in_reply_to: job.messageSid },
@@ -63,7 +65,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   const notifyOwners = async (summary: string, urgent: boolean, reason: string) => {
     const owners = (await store.listOwners(channel.clientId)).filter((o) => o.phone && o.phone !== job.from);
     const who = sender.name ? `${sender.name} (${job.from})` : job.from;
-    const quoted = job.body.length > 300 ? job.body.slice(0, 297) + '...' : job.body;
+    const quoted = quotedBody.length > 300 ? quotedBody.slice(0, 297) + '...' : quotedBody;
     const cleanSummary = summary.replace(/^\s*urgent[:!\s-]*/i, '');
     const text = `${urgent ? 'URGENT ' : ''}[${tag}] ${personaName} escalated a message from ${who}: ${cleanSummary}\nThey wrote: "${quoted}"`;
     if (owners.length === 0) {
@@ -102,8 +104,12 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   };
 
   try {
-    const history = await store.recentMessages(channel.clientId, job.conversationId, HISTORY_LIMIT);
+    const { messages: history, asOf } = await store.recentMessages(channel.clientId, job.conversationId, HISTORY_LIMIT);
+    historyAsOf = asOf;
     const messages: Anthropic.Beta.BetaMessageParam[] = toMessageParams(history);
+    const unanswered: string[] = [];
+    for (let i = history.length - 1; i >= 0 && history[i].direction === 'in'; i--) unanswered.unshift(history[i].body);
+    if (unanswered.length) quotedBody = unanswered.join(' / ');
     if (messages.length === 0) messages.push({ role: 'user', content: job.body });
 
     const permitted = allowedTools(agentRow.template, config.tools);

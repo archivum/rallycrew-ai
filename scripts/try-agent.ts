@@ -48,7 +48,7 @@ for (const scenario of scenarios) {
     loadAgent: async () => ({ clientName: 'Le Chi', timezone: 'America/Toronto', template: 'property_manager', config: KIRA_CONFIG, knowledge: KIRA_KNOWLEDGE }),
     findSender: async (_c, a) => (a === OWNER ? { name: 'Jan', roles: ['owner', 'approver'] } : a === TENANT ? { name: 'Sam', roles: ['tenant'] } : null),
     listOwners: async () => [{ personId: 'o', name: 'Jan', phone: OWNER }],
-    recentMessages: async () => [...conv],
+    recentMessages: async () => ({ messages: [...conv], asOf: new Date() }),
     ensureConversation: async (_ch, who) => (who === scenario.from ? 'c' : 'owner'),
   };
   const sendMessage = async (m: OutboundMessage) => {

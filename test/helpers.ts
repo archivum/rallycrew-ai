@@ -24,7 +24,13 @@ export function sign(path: string, params: Record<string, string>, token = TOKEN
 export function makeStore(opts: { config?: unknown; owners?: boolean } = {}) {
   const sent: OutboundMessage[] = [];
   const audits: AuditEntry[] = [];
-  const conversations = new Map<string, StoredMessage[]>();
+  type Row = StoredMessage & { t: number };
+  const rows = new Map<string, Row[]>();
+  let clock = 0;
+  const put = (id: string, row: Row) => rows.set(id, [...(rows.get(id) ?? []), row].sort((a, b) => a.t - b.t));
+  const conversations = {
+    get: (id: string) => rows.get(id)?.map(({ direction, body }) => ({ direction, body })),
+  };
   const seen = new Set<string>();
   const convId = (counterpart: string) => `conv:${counterpart}`;
   const store: Store = {
@@ -33,11 +39,11 @@ export function makeStore(opts: { config?: unknown; owners?: boolean } = {}) {
       if (seen.has(providerMessageId)) return null;
       seen.add(providerMessageId);
       const id = convId(from);
-      conversations.set(id, [...(conversations.get(id) ?? []), { direction: 'in', body }]);
+      put(id, { direction: 'in', body, t: ++clock });
       return { conversationId: id };
     },
-    recordOutbound: async ({ conversationId, body }) => {
-      conversations.set(conversationId, [...(conversations.get(conversationId) ?? []), { direction: 'out', body }]);
+    recordOutbound: async ({ conversationId, body, at }) => {
+      put(conversationId, { direction: 'out', body, t: at ? at.getTime() + 0.5 : ++clock });
     },
     audit: async (e) => { audits.push(e); },
     loadAgent: async () => ({
@@ -48,7 +54,7 @@ export function makeStore(opts: { config?: unknown; owners?: boolean } = {}) {
       address === OWNER ? { name: 'Jan', roles: ['approver', 'owner'] }
       : address === TENANT ? { name: 'Sam', roles: ['tenant'] } : null,
     listOwners: async () => (opts.owners === false ? [] : [{ personId: 'p-owner', name: 'Jan', phone: OWNER }]),
-    recentMessages: async (_c, id, limit) => (conversations.get(id) ?? []).slice(-limit),
+    recentMessages: async (_c, id, limit) => ({ messages: (conversations.get(id) ?? []).slice(-limit), asOf: new Date(clock) }),
     ensureConversation: async (_ch, counterpart) => convId(counterpart),
   };
   const sendMessage = async (m: OutboundMessage) => { sent.push(m); return { providerMessageId: 'SM' + sent.length }; };
