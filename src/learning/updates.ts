@@ -145,7 +145,7 @@ export async function completeOnboarding(deps: ApprovalDeps, ctx: LearnContext):
   }
   await deps.store.setSessionStatus(session.id, 'submitted');
   await deps.store.audit({
-    clientId: channel.clientId, agentId: channel.agentId, action: 'onboarding_submitted',
+    clientId: channel.clientId, agentId: channel.agentId, conversationId: ctx.conversationId, action: 'onboarding_submitted',
     detail: { session_id: session.id, address: ctx.from, updates: ids.length },
   });
   return ids.length
@@ -154,7 +154,7 @@ export async function completeOnboarding(deps: ApprovalDeps, ctx: LearnContext):
 }
 
 /** Applies approved updates: facts become one knowledge version, contacts are added to the client. */
-export async function applyUpdates(deps: ApprovalDeps, clientId: string, agentId: string, ids: string[], decidedBy: string): Promise<number> {
+export async function applyUpdates(deps: Pick<ApprovalDeps, 'store' | 'now'>, clientId: string, agentId: string, ids: string[], decidedBy: string): Promise<number> {
   const updates = (await deps.store.listUpdates(clientId, { ids })).filter((u) => u.status === 'staged' || u.status === 'pending');
   if (!updates.length) return 0;
   const facts = updates.filter((u) => u.kind === 'fact');
@@ -177,7 +177,7 @@ export async function applyUpdates(deps: ApprovalDeps, clientId: string, agentId
   return updates.length;
 }
 
-export async function rejectUpdates(deps: ApprovalDeps, clientId: string, agentId: string, ids: string[], status: 'rejected' | 'expired', decidedBy?: string) {
+export async function rejectUpdates(deps: Pick<ApprovalDeps, 'store'>, clientId: string, agentId: string, ids: string[], status: 'rejected' | 'expired', decidedBy?: string) {
   if (!ids.length) return;
   await deps.store.setUpdates(clientId, ids, { status, decidedBy });
   await deps.store.audit({ clientId, agentId, action: `agent_updates_${status}`, detail: { ids, decided_by: decidedBy ?? null } });

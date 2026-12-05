@@ -402,12 +402,13 @@ export function createPgStore(pool: pg.Pool): Store {
       );
     },
 
-    async audit({ clientId, agentId, action, detail }: AuditEntry) {
-      await pool.query(`INSERT INTO audit_log (client_id, agent_id, action, detail) VALUES ($1, $2, $3, $4)`, [
+    async audit({ clientId, agentId, action, detail, conversationId }: AuditEntry) {
+      await pool.query(`INSERT INTO audit_log (client_id, agent_id, action, detail, conversation_id) VALUES ($1, $2, $3, $4, $5)`, [
         clientId,
         agentId,
         action,
         detail,
+        conversationId ?? null,
       ]);
     },
 

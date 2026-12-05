@@ -1,0 +1,320 @@
+// Console reads. Every query takes a scope: operators see every client, a client user
+// only their own. Read-mostly: feedback is the only write.
+import type pg from 'pg';
+
+/** null = every client (operators). */
+export type Scope = { clientIds: string[] | null };
+
+export interface InboxRow {
+  key: string;
+  clientId: string;
+  clientSlug: string;
+  agentSlug: string;
+  persona: string | null;
+  personName: string | null;
+  roles: string | null;
+  counterpart: string;
+  channels: string[];
+  firstConversationId: string;
+  lastAt: Date;
+  lastBody: string | null;
+  lastDirection: 'in' | 'out' | null;
+  escalations: number;
+  pending: number;
+  held: number;
+  observed: number;
+  flags: number;
+  learned: number;
+}
+
+export interface TimelineMessage {
+  kind: 'message';
+  id: string;
+  at: Date;
+  direction: 'in' | 'out';
+  channel: string;
+  body: string;
+  attachments: { id: string; filename: string; size: number }[];
+  feedback: { kind: 'flag' | 'teach'; note: string; author: string; status: string }[];
+}
+export interface TimelineEvent { kind: 'event'; at: Date; action: string; detail: Record<string, unknown> }
+export interface TimelineUpdate { kind: 'update'; at: Date; updateKind: string; payload: Record<string, unknown>; status: string }
+export type TimelineItem = TimelineMessage | TimelineEvent | TimelineUpdate;
+
+export interface Timeline {
+  clientId: string;
+  agentId: string;
+  clientSlug: string;
+  agentSlug: string;
+  persona: string | null;
+  timezone: string;
+  personName: string | null;
+  roles: string | null;
+  counterparts: string[];
+  items: TimelineItem[];
+}
+
+export interface TodayData {
+  approvals: { clientSlug: string; code: string; summary: string; createdAt: Date; expiresAt: Date; conversationId: string | null }[];
+  sessions: { clientSlug: string; address: string; status: string; startedAt: Date; total: number; covered: number; required: number; requiredCovered: number; staged: number }[];
+  flags: { id: string; clientSlug: string; note: string; author: string; createdAt: Date; messageBody: string | null; conversationId: string | null }[];
+  problems: { clientSlug: string; action: string; detail: Record<string, unknown>; createdAt: Date; conversationId: string | null }[];
+}
+
+export interface DigestStats {
+  agents: { clientSlug: string; agentSlug: string; persona: string | null; conversations: number; inbound: number; outbound: number; escalations: number; approvals: number; learned: number; flags: number }[];
+}
+
+const SCOPE_SQL = (col: string, n: number) => `($${n}::uuid[] IS NULL OR ${col} = ANY($${n}::uuid[]))`;
+
+/** Conversations with this person (all their channels) for the same agent, or just the one for strangers. */
+const PERSON_CONVS = `
+  WITH me AS (SELECT id, client_id, agent_id, counterpart FROM conversations WHERE id = $1),
+  person AS (
+    SELECT p.id, p.name, p.phone, array_append(p.other_emails, lower(p.email)) AS emails FROM people p
+      JOIN client_people cp ON cp.person_id = p.id, me
+     WHERE cp.client_id = me.client_id AND (p.phone = me.counterpart OR lower(p.email) = lower(me.counterpart) OR lower(me.counterpart) = ANY(p.other_emails))
+     LIMIT 1),
+  convs AS (
+    SELECT c.id, c.counterpart, ch.type FROM conversations c JOIN channels ch ON ch.id = c.channel_id, me
+     WHERE c.client_id = me.client_id AND c.agent_id = me.agent_id
+       AND (c.id = me.id OR EXISTS (SELECT 1 FROM person WHERE c.counterpart = person.phone OR lower(c.counterpart) = ANY(person.emails))))`;
+
+/** Event types worth showing in a timeline (send_message duplicates the message itself). */
+export const TIMELINE_ACTIONS = [
+  'escalate_to_owner', 'escalation_undelivered', 'request_approval', 'approval_decided', 'approval_edited', 'approval_expired',
+  'inbound_held', 'message_deferred', 'email_observed', 'draft_superseded', 'onboarding_submitted',
+];
+
+const n = (v: unknown) => Number(v ?? 0);
+
+export function createPgConsoleRepo(pool: pg.Pool) {
+  return {
+    async consoleUser(email: string): Promise<{ role: 'operator' | 'client'; clientId: string | null } | null> {
+      const { rows } = await pool.query(`SELECT role, client_id FROM console_users WHERE email = lower($1)`, [email]);
+      return rows[0] ? { role: rows[0].role, clientId: rows[0].client_id } : null;
+    },
+
+    async ensureOperator(email: string) {
+      await pool.query(`INSERT INTO console_users (email, role) VALUES (lower($1), 'operator') ON CONFLICT (email) DO NOTHING`, [email]);
+    },
+
+    async createLogin(tokenHash: string, email: string, expiresAt: Date) {
+      await pool.query(`INSERT INTO console_logins (token_hash, email, expires_at) VALUES ($1, lower($2), $3)`, [tokenHash, email, expiresAt]);
+    },
+
+    /** Marks the link used and returns its email, once, if it hasn't expired. */
+    async consumeLogin(tokenHash: string, now: Date): Promise<string | null> {
+      const { rows } = await pool.query(
+        `UPDATE console_logins SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2 RETURNING email`,
+        [tokenHash, now],
+      );
+      return rows[0]?.email ?? null;
+    },
+
+    async inbox(scope: Scope, limit = 60): Promise<InboxRow[]> {
+      const { rows } = await pool.query(
+        `WITH conv AS (
+           SELECT c.id, c.client_id, c.agent_id, c.counterpart, ch.type AS channel, c.last_message_at,
+                  (SELECT p.id FROM people p JOIN client_people cp ON cp.person_id = p.id AND cp.client_id = c.client_id
+                    WHERE p.phone = c.counterpart OR lower(p.email) = lower(c.counterpart) OR lower(c.counterpart) = ANY(p.other_emails) LIMIT 1) AS person_id
+             FROM conversations c JOIN channels ch ON ch.id = c.channel_id
+            WHERE ${SCOPE_SQL('c.client_id', 1)}
+         ), grp AS (
+           SELECT client_id, agent_id, coalesce(person_id::text, id::text) AS key, person_id,
+                  array_agg(id ORDER BY last_message_at DESC) AS conv_ids, array_agg(DISTINCT channel) AS channels,
+                  array_agg(counterpart) AS counterparts, max(last_message_at) AS last_at
+             FROM conv GROUP BY client_id, agent_id, coalesce(person_id::text, id::text), person_id
+         )
+         SELECT g.key, g.client_id, cl.slug AS client_slug, a.slug AS agent_slug, a.config->>'persona_name' AS persona,
+                p.name AS person_name, g.counterparts[1] AS counterpart, g.channels, g.conv_ids[1] AS first_conv, g.last_at,
+                (SELECT string_agg(DISTINCT cp.role, ', ') FROM client_people cp WHERE cp.client_id = g.client_id AND cp.person_id = g.person_id) AS roles,
+                lm.body AS last_body, lm.direction AS last_dir,
+                (SELECT count(*) FROM audit_log al WHERE al.conversation_id = ANY(g.conv_ids) AND al.action = 'escalate_to_owner' AND al.created_at > now() - interval '7 days') AS escalations,
+                (SELECT count(*) FROM approvals ap WHERE ap.conversation_id = ANY(g.conv_ids) AND ap.status = 'pending') AS pending,
+                (SELECT count(*) FROM audit_log al WHERE al.conversation_id = ANY(g.conv_ids) AND al.action = 'inbound_held' AND al.created_at > now() - interval '7 days') AS held,
+                (SELECT count(*) FROM audit_log al WHERE al.conversation_id = ANY(g.conv_ids) AND al.action = 'email_observed') AS observed,
+                (SELECT count(*) FROM feedback f JOIN messages m ON m.id = f.message_id WHERE m.conversation_id = ANY(g.conv_ids) AND f.kind = 'flag' AND f.status = 'open') AS flags,
+                (SELECT count(*) FROM agent_updates u WHERE u.client_id = g.client_id AND u.agent_id = g.agent_id AND lower(u.proposed_by) = ANY(SELECT lower(x) FROM unnest(g.counterparts) x)) AS learned
+           FROM grp g JOIN clients cl ON cl.id = g.client_id JOIN agents a ON a.id = g.agent_id
+           LEFT JOIN people p ON p.id = g.person_id
+           LEFT JOIN LATERAL (SELECT body, direction FROM messages WHERE conversation_id = ANY(g.conv_ids) ORDER BY created_at DESC, id DESC LIMIT 1) lm ON true
+          ORDER BY g.last_at DESC LIMIT $2`,
+        [scope.clientIds, limit],
+      );
+      return rows.map((r) => ({
+        key: r.key, clientId: r.client_id, clientSlug: r.client_slug, agentSlug: r.agent_slug, persona: r.persona,
+        personName: r.person_name, roles: r.roles, counterpart: r.counterpart, channels: r.channels, firstConversationId: r.first_conv,
+        lastAt: r.last_at, lastBody: r.last_body, lastDirection: r.last_dir,
+        escalations: n(r.escalations), pending: n(r.pending), held: n(r.held), observed: n(r.observed), flags: n(r.flags), learned: n(r.learned),
+      }));
+    },
+
+    async timeline(scope: Scope, conversationId: string, limit = 200): Promise<Timeline | null> {
+      if (!/^[0-9a-f-]{36}$/i.test(conversationId)) return null;
+      const head = await pool.query(
+        `${PERSON_CONVS}
+         SELECT me.client_id, me.agent_id, cl.slug AS client_slug, cl.timezone, a.slug AS agent_slug, a.config->>'persona_name' AS persona,
+                (SELECT name FROM person) AS person_name,
+                (SELECT string_agg(DISTINCT cp.role, ', ') FROM client_people cp, person WHERE cp.client_id = me.client_id AND cp.person_id = person.id) AS roles,
+                (SELECT array_agg(id) FROM convs) AS conv_ids, (SELECT array_agg(DISTINCT counterpart) FROM convs) AS counterparts
+           FROM me JOIN clients cl ON cl.id = me.client_id JOIN agents a ON a.id = me.agent_id
+          WHERE ${SCOPE_SQL('me.client_id', 2)}`,
+        [conversationId, scope.clientIds],
+      );
+      const h = head.rows[0];
+      if (!h) return null;
+      const [msgs, events, updates] = await Promise.all([
+        pool.query(
+          `SELECT * FROM (
+             SELECT m.id, m.direction, m.body, m.created_at, ch.type AS channel,
+                    COALESCE((SELECT json_agg(json_build_object('id', at.id, 'filename', at.filename, 'size', at.size_bytes) ORDER BY at.created_at) FROM attachments at WHERE at.message_id = m.id), '[]') AS attachments,
+                    COALESCE((SELECT json_agg(json_build_object('kind', f.kind, 'note', f.note, 'author', f.author, 'status', f.status) ORDER BY f.created_at) FROM feedback f WHERE f.message_id = m.id), '[]') AS feedback
+               FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN channels ch ON ch.id = c.channel_id
+              WHERE m.client_id = $2 AND m.conversation_id = ANY($1::uuid[])
+              ORDER BY m.created_at DESC, m.id DESC LIMIT $3) x ORDER BY created_at, id`,
+          [h.conv_ids, h.client_id, limit],
+        ),
+        pool.query(
+          `SELECT action, detail, created_at FROM audit_log
+            WHERE client_id = $2 AND conversation_id = ANY($1::uuid[]) AND action = ANY($3::text[])
+            ORDER BY created_at DESC LIMIT $4`,
+          [h.conv_ids, h.client_id, TIMELINE_ACTIONS, limit],
+        ),
+        pool.query(
+          `SELECT kind, payload, status, created_at FROM agent_updates
+            WHERE client_id = $1 AND agent_id = $2 AND lower(proposed_by) = ANY(SELECT lower(x) FROM unnest($3::text[]) x)
+            ORDER BY created_at DESC LIMIT $4`,
+          [h.client_id, h.agent_id, h.counterparts, limit],
+        ),
+      ]);
+      const items: TimelineItem[] = [
+        ...msgs.rows.map((m): TimelineMessage => ({ kind: 'message', id: m.id, at: m.created_at, direction: m.direction, channel: m.channel, body: m.body, attachments: m.attachments, feedback: m.feedback })),
+        ...events.rows.map((e): TimelineEvent => ({ kind: 'event', at: e.created_at, action: e.action, detail: e.detail })),
+        ...updates.rows.map((u): TimelineUpdate => ({ kind: 'update', at: u.created_at, updateKind: u.kind, payload: u.payload, status: u.status })),
+      ].sort((a, b) => a.at.getTime() - b.at.getTime());
+      return {
+        clientId: h.client_id, agentId: h.agent_id, clientSlug: h.client_slug, agentSlug: h.agent_slug, persona: h.persona, timezone: h.timezone,
+        personName: h.person_name, roles: h.roles, counterparts: h.counterparts ?? [], items,
+      };
+    },
+
+    /** The message (if in scope), for feedback. */
+    async messageForFeedback(scope: Scope, messageId: string): Promise<{ id: string; clientId: string; agentId: string; conversationId: string; direction: string } | null> {
+      if (!/^[0-9a-f-]{36}$/i.test(messageId)) return null;
+      const { rows } = await pool.query(
+        `SELECT m.id, m.client_id, c.agent_id, m.conversation_id, m.direction FROM messages m JOIN conversations c ON c.id = m.conversation_id
+          WHERE m.id = $1 AND ${SCOPE_SQL('m.client_id', 2)}`,
+        [messageId, scope.clientIds],
+      );
+      const r = rows[0];
+      return r ? { id: r.id, clientId: r.client_id, agentId: r.agent_id, conversationId: r.conversation_id, direction: r.direction } : null;
+    },
+
+    async addFeedback(f: { clientId: string; agentId: string; messageId: string; author: string; kind: 'flag' | 'teach'; note: string }) {
+      await pool.query(
+        `INSERT INTO feedback (client_id, agent_id, message_id, author, kind, note) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [f.clientId, f.agentId, f.messageId, f.author, f.kind, f.note],
+      );
+    },
+
+    async attachment(scope: Scope, id: string): Promise<{ filename: string; contentType: string; content: Buffer } | null> {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+      const { rows } = await pool.query(
+        `SELECT filename, content_type, content FROM attachments WHERE id = $1 AND ${SCOPE_SQL('client_id', 2)}`, [id, scope.clientIds],
+      );
+      return rows[0] ? { filename: rows[0].filename, contentType: rows[0].content_type, content: rows[0].content } : null;
+    },
+
+    async today(scope: Scope): Promise<TodayData> {
+      const [approvals, sessions, flags, problems] = await Promise.all([
+        pool.query(
+          `SELECT cl.slug, ap.code, ap.summary, ap.created_at, ap.expires_at, ap.conversation_id FROM approvals ap JOIN clients cl ON cl.id = ap.client_id
+            WHERE ap.status = 'pending' AND ${SCOPE_SQL('ap.client_id', 1)} ORDER BY ap.created_at`,
+          [scope.clientIds],
+        ),
+        pool.query(
+          `SELECT cl.slug, s.address, s.status, s.started_at, s.questions, s.covered,
+                  (SELECT count(*) FROM agent_updates u WHERE u.session_id = s.id AND u.status = 'staged') AS staged
+             FROM onboarding_sessions s JOIN clients cl ON cl.id = s.client_id
+            WHERE ${SCOPE_SQL('s.client_id', 1)} AND (s.status = 'active' OR s.started_at > now() - interval '7 days')
+            ORDER BY s.started_at DESC LIMIT 10`,
+          [scope.clientIds],
+        ),
+        pool.query(
+          `SELECT f.id, cl.slug, f.note, f.author, f.created_at, m.body, m.conversation_id FROM feedback f
+             JOIN clients cl ON cl.id = f.client_id LEFT JOIN messages m ON m.id = f.message_id
+            WHERE f.kind = 'flag' AND f.status = 'open' AND ${SCOPE_SQL('f.client_id', 1)} ORDER BY f.created_at DESC LIMIT 30`,
+          [scope.clientIds],
+        ),
+        pool.query(
+          `SELECT cl.slug, al.action, al.detail, al.created_at, al.conversation_id FROM audit_log al JOIN clients cl ON cl.id = al.client_id
+            WHERE al.action IN ('escalation_undelivered', 'inbound_held') AND al.created_at > now() - interval '3 days' AND ${SCOPE_SQL('al.client_id', 1)}
+            ORDER BY al.created_at DESC LIMIT 20`,
+          [scope.clientIds],
+        ),
+      ]);
+      return {
+        approvals: approvals.rows.map((r) => ({ clientSlug: r.slug, code: r.code, summary: r.summary, createdAt: r.created_at, expiresAt: r.expires_at, conversationId: r.conversation_id })),
+        sessions: sessions.rows.map((r) => {
+          const qs = r.questions as { id: string; required: boolean }[];
+          const cov = new Set<string>(r.covered);
+          return {
+            clientSlug: r.slug, address: r.address, status: r.status, startedAt: r.started_at, total: qs.length, covered: qs.filter((q) => cov.has(q.id)).length,
+            required: qs.filter((q) => q.required).length, requiredCovered: qs.filter((q) => q.required && cov.has(q.id)).length, staged: n(r.staged),
+          };
+        }),
+        flags: flags.rows.map((r) => ({ id: r.id, clientSlug: r.slug, note: r.note, author: r.author, createdAt: r.created_at, messageBody: r.body, conversationId: r.conversation_id })),
+        problems: problems.rows.map((r) => ({ clientSlug: r.slug, action: r.action, detail: r.detail, createdAt: r.created_at, conversationId: r.conversation_id })),
+      };
+    },
+
+    /** Activity per agent between two instants (the digest's day). */
+    async digestStats(from: Date, to: Date): Promise<DigestStats> {
+      const { rows } = await pool.query(
+        `SELECT cl.slug AS client_slug, a.slug AS agent_slug, a.config->>'persona_name' AS persona,
+                (SELECT count(DISTINCT m.conversation_id) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = a.id AND m.created_at >= $1 AND m.created_at < $2) AS conversations,
+                (SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = a.id AND m.direction = 'in' AND m.created_at >= $1 AND m.created_at < $2) AS inbound,
+                (SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = a.id AND m.direction = 'out' AND m.created_at >= $1 AND m.created_at < $2) AS outbound,
+                (SELECT count(*) FROM audit_log al WHERE al.agent_id = a.id AND al.action = 'escalate_to_owner' AND al.created_at >= $1 AND al.created_at < $2) AS escalations,
+                (SELECT count(*) FROM approvals ap WHERE ap.agent_id = a.id AND ap.created_at >= $1 AND ap.created_at < $2) AS approvals,
+                (SELECT count(*) FROM agent_updates u WHERE u.agent_id = a.id AND u.created_at >= $1 AND u.created_at < $2) AS learned,
+                (SELECT count(*) FROM feedback f WHERE f.agent_id = a.id AND f.kind = 'flag' AND f.created_at >= $1 AND f.created_at < $2) AS flags
+           FROM agents a JOIN clients cl ON cl.id = a.client_id ORDER BY cl.slug, a.slug`,
+        [from, to],
+      );
+      return {
+        agents: rows.map((r) => ({
+          clientSlug: r.client_slug, agentSlug: r.agent_slug, persona: r.persona, conversations: n(r.conversations), inbound: n(r.inbound), outbound: n(r.outbound),
+          escalations: n(r.escalations), approvals: n(r.approvals), learned: n(r.learned), flags: n(r.flags),
+        })),
+      };
+    },
+
+    /** True once per day: claims the digest for `day` (YYYY-MM-DD). */
+    async claimDigest(day: string): Promise<boolean> {
+      const { rowCount } = await pool.query(`INSERT INTO digests_sent (day) VALUES ($1) ON CONFLICT DO NOTHING`, [day]);
+      return rowCount === 1;
+    },
+
+    async releaseDigest(day: string) {
+      await pool.query(`DELETE FROM digests_sent WHERE day = $1`, [day]);
+    },
+
+    async openFeedback() {
+      const { rows } = await pool.query(
+        `SELECT f.id, cl.slug, f.kind, f.note, f.author, f.status, f.created_at, m.body, m.direction FROM feedback f
+           JOIN clients cl ON cl.id = f.client_id LEFT JOIN messages m ON m.id = f.message_id
+          ORDER BY (f.status = 'open') DESC, f.created_at DESC LIMIT 100`,
+      );
+      return rows;
+    },
+
+    async resolveFeedback(id: string) {
+      const { rowCount } = await pool.query(`UPDATE feedback SET status = 'resolved', resolved_at = now() WHERE id = $1 AND status = 'open'`, [id]);
+      return rowCount === 1;
+    },
+  };
+}
+
+export type ConsoleRepo = ReturnType<typeof createPgConsoleRepo>;

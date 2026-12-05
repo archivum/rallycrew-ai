@@ -8,6 +8,8 @@ import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { migrate } from '../../scripts/migrate.js';
 import { createPgStore } from '../../src/store/pg.js';
+import { createPgConsoleRepo } from '../../src/console/repo.js';
+import { readFileSync } from 'node:fs';
 import type { ChannelRecord, Store } from '../../src/store/types.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'rc-pg-'));
@@ -23,7 +25,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -247,4 +249,51 @@ test('attachments: only those on messages not yet answered', async () => {
   await store.saveAttachments(channel.clientId, b.messageId, [{ filename: 'two.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-2') }]);
   const got = await store.unansweredAttachments(channel.clientId, b.conversationId);
   assert.deepEqual([got.map((f) => f.filename), got[0].content.toString()], [['two.pdf'], '%PDF-2']);
+});
+
+test('console: sign-ins once, scoped inbox and timeline, feedback, backfill, digest once a day', async () => {
+  const repo = createPgConsoleRepo(pool);
+  await repo.ensureOperator('jan@example.com');
+  assert.deepEqual(await repo.consoleUser('jan@example.com'), { role: 'operator', clientId: null });
+  await repo.createLogin('h1', 'jan@example.com', new Date(Date.now() + 60_000));
+  assert.equal(await repo.consumeLogin('h1', new Date()), 'jan@example.com');
+  assert.equal(await repo.consumeLogin('h1', new Date()), null, 'single use');
+  await repo.createLogin('h2', 'jan@example.com', new Date(Date.now() - 1000));
+  assert.equal(await repo.consumeLogin('h2', new Date()), null, 'expired');
+
+  const a = (await store.recordInbound({ channel, from: '+14165553333', body: 'Is the <b>sink</b> fixed?', providerMessageId: 'con1' }))!;
+  await store.recordOutbound({ clientId: channel.clientId, conversationId: a.conversationId, body: 'A person will follow up.', providerMessageId: 'con-o1' });
+  await store.audit({ clientId: channel.clientId, agentId: channel.agentId, conversationId: a.conversationId, action: 'escalate_to_owner', detail: { summary: 'sink' } });
+  // An older entry with no conversation_id is linked by the backfill in 008.
+  await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'send_message', detail: { provider_message_id: 'con-o1' } });
+  const sql = readFileSync(new URL('../../db/migrations/008_console.sql', import.meta.url), 'utf8');
+  for (const stmt of sql.split(/(?=UPDATE audit_log)/).slice(1)) await pool.query(stmt);
+  const linked = await pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'send_message' AND conversation_id = $1`, [a.conversationId]);
+  assert.equal(linked.rows[0].n, 1);
+
+  const all = { clientIds: null };
+  const row = (await repo.inbox(all)).find((r) => r.counterpart === '+14165553333')!;
+  assert.deepEqual([row.clientSlug, row.agentSlug, row.persona, row.lastDirection, row.escalations], ['lechi', 'pm', 'Kira', 'out', 1]);
+  assert.deepEqual(await repo.inbox({ clientIds: ['00000000-0000-0000-0000-000000000000'] }), [], 'other clients see nothing');
+
+  const t = (await repo.timeline(all, a.conversationId))!;
+  assert.deepEqual(t.items.filter((i) => i.kind === 'message').map((i) => i.kind === 'message' && i.body), ['Is the <b>sink</b> fixed?', 'A person will follow up.']);
+  assert.ok(t.items.some((i) => i.kind === 'event' && i.action === 'escalate_to_owner'));
+  assert.equal(await repo.timeline({ clientIds: ['00000000-0000-0000-0000-000000000000'] }, a.conversationId), null);
+
+  const out = t.items.find((i) => i.kind === 'message' && i.direction === 'out')!;
+  const m = (await repo.messageForFeedback(all, (out as { id: string }).id))!;
+  assert.equal(m.direction, 'out');
+  await repo.addFeedback({ clientId: m.clientId, agentId: m.agentId, messageId: m.id, author: 'jan@example.com', kind: 'flag', note: 'too vague' });
+  assert.equal((await repo.inbox(all)).find((r) => r.counterpart === '+14165553333')!.flags, 1);
+  const fb = (await repo.openFeedback())[0];
+  assert.equal(fb.note, 'too vague');
+  assert.equal((await repo.today(all)).flags.length, 1);
+  assert.equal(await repo.resolveFeedback(fb.id), true);
+  assert.equal((await repo.today(all)).flags.length, 0);
+
+  const stats = await repo.digestStats(new Date(Date.now() - 3600_000), new Date(Date.now() + 1000));
+  assert.ok(stats.agents[0].conversations >= 1 && stats.agents[0].escalations >= 1);
+  assert.equal(await repo.claimDigest('2026-12-05'), true);
+  assert.equal(await repo.claimDigest('2026-12-05'), false);
 });

@@ -61,6 +61,15 @@ Customer-facing email addresses use the agent's persona name instead (`kira@agen
 6. **WhatsApp adapter** (Twilio), using the same number as SMS.
 7. **Invoicing agent (clearpath.invoicing):** QuickBooks OAuth, comparable-job pricing suggestions, Bez approval queue.
 
+## Console (/console)
+A phone-friendly web view of every conversation, served by the same Fastify server (`src/console/`).
+- Sign-in by single-use emailed link (15 min), then a signed httpOnly cookie (30 days). Only `CONSOLE_ADMINS` emails and `console_users` rows get a link. Opening the link shows a button; only the POST signs in, so mail scanners can't use it up.
+- Every console query is scoped: operators see all clients, a `client` user only their own.
+- Pages: Inbox (badges for escalated, pending, flagged, held, learned, CC), Conversation (messages plus audit events inline, via `audit_log.conversation_id`), Today.
+- Feedback on an agent's message: 🚩 Flag (to the `feedback` table, read with `npm run feedback`) or 🧠 Teach (applied to knowledge at once as a new version).
+- Daily digest after 8am Toronto to `DIGEST_TO`, from the sweeper, once a day (`digests_sent`), skipped on quiet days.
+- Sign-in links and the digest go through the system sender, never with the oversight BCC.
+
 ## Env vars (.env.example)
 ```
 DATABASE_URL=
@@ -73,6 +82,9 @@ TWILIO_AUTH_TOKEN=
 EMAIL_WEBHOOK_SECRET=
 SEED_TEST_NUMBER=           # Twilio test number, E.164
 SEED_OWNER_PHONE=           # Jan's cell, E.164 (acts as owner/approver in demo)
+CONSOLE_SECRET=             # signs console cookies; unset disables /console
+CONSOLE_ADMINS=             # emails with full console access
+DIGEST_TO=                  # daily digest recipients
 ```
 
 ## Commands
@@ -81,3 +93,4 @@ SEED_OWNER_PHONE=           # Jan's cell, E.164 (acts as owner/approver in demo)
 - `npm run seed`: create the demo client, agent and channel
 - `npm run build && npm start`: production
 - `npm test`: unit tests (approval parsing, routing)
+- `npm run feedback -- list | resolve <id>`: console feedback

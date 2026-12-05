@@ -62,7 +62,7 @@ export async function deliver(deps: DeliveryDeps, d: Delivery): Promise<Delivery
         conversationId: d.conversationId, to: d.to, body: d.body, reason: d.reason, sendAfter,
       });
       await deps.store.audit({
-        clientId: d.channel.clientId, agentId: d.channel.agentId, action: 'message_deferred',
+        clientId: d.channel.clientId, agentId: d.channel.agentId, conversationId: d.conversationId, action: 'message_deferred',
         detail: { reason: d.reason, to: d.to, send_after: sendAfter.toISOString(), why: 'quiet hours' },
       });
       return { sent: false, deferredUntil: sendAfter, local: formatLocalTime(d.timezone, sendAfter) };
@@ -72,7 +72,7 @@ export async function deliver(deps: DeliveryDeps, d: Delivery): Promise<Delivery
   const sent = await deps.sendMessage({ channel: d.channel.type, from: d.channel.address, to: d.to, body: d.body, providerRef: d.channel.providerRef, debugLabel: d.debugLabel, email });
   await deps.store.recordOutbound({ clientId: d.channel.clientId, conversationId: d.conversationId, body: d.body, providerMessageId: sent.providerMessageId, at: d.at });
   await deps.store.audit({
-    clientId: d.channel.clientId, agentId: d.channel.agentId, action: 'send_message',
+    clientId: d.channel.clientId, agentId: d.channel.agentId, conversationId: d.conversationId, action: 'send_message',
     detail: { reason: d.reason, channel: d.channel.type, to: d.to, provider_message_id: sent.providerMessageId, in_reply_to: d.inReplyTo ?? null, ...d.auditDetail },
   });
   return { sent: true };
@@ -90,7 +90,7 @@ export async function flushOutbox(deps: DeliveryDeps, log: FastifyBaseLogger, li
       await deps.store.markOutboxSent(item.id, sent.providerMessageId);
       await deps.store.recordOutbound({ clientId: item.clientId, conversationId: item.conversationId, body: item.body, providerMessageId: sent.providerMessageId });
       await deps.store.audit({
-        clientId: item.clientId, agentId: item.agentId, action: 'send_message',
+        clientId: item.clientId, agentId: item.agentId, conversationId: item.conversationId, action: 'send_message',
         detail: { reason: item.reason, channel: channel.type, to: item.to, provider_message_id: sent.providerMessageId, outbox_id: item.id },
       });
     } catch (err) {

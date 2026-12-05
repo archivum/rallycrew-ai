@@ -4,6 +4,8 @@ function required(name: string): string {
   return value;
 }
 
+const list = (v: string | undefined) => (v ?? '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+
 export interface Config {
   port: number;
   databaseUrl: string;
@@ -17,6 +19,10 @@ export interface Config {
   emailWebhookSecret: string | null;
   cloudflareAccountId: string | null;
   cloudflareEmailToken: string | null;
+  /** Signs console session cookies. Unset disables /console. */
+  consoleSecret: string | null;
+  consoleAdmins: string[];
+  digestTo: string[];
 }
 
 export function loadConfig(): Config {
@@ -34,5 +40,8 @@ export function loadConfig(): Config {
     emailWebhookSecret: process.env.EMAIL_WEBHOOK_SECRET || null,
     cloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID || null,
     cloudflareEmailToken: process.env.CLOUDFLARE_EMAIL_TOKEN || null,
+    consoleSecret: process.env.CONSOLE_SECRET || null,
+    consoleAdmins: list(process.env.CONSOLE_ADMINS),
+    digestTo: list(process.env.DIGEST_TO),
   };
 }

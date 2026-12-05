@@ -22,3 +22,9 @@ export function buildSendMessage(config: Config, store: Store, env: NodeJS.Proce
     only,
   );
 }
+
+/** Platform email (console sign-in links, the digest): no persona, no oversight copy. Null without Cloudflare. */
+export function buildSystemEmail(config: Config): SendMessage | null {
+  if (!config.cloudflareAccountId || !config.cloudflareEmailToken) return null;
+  return createSendMessage({ email: createCloudflareEmailSender(config.cloudflareAccountId, config.cloudflareEmailToken) });
+}

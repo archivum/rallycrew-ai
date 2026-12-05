@@ -3,11 +3,14 @@ import formbody from '@fastify/formbody';
 import { twilioRoutes, type TwilioRouteDeps } from './routes/twilio.js';
 import { emailRoutes } from './routes/email.js';
 import { personaRoutes } from './routes/persona.js';
+import { consoleRoutes, type ConsoleDeps } from './console/routes.js';
 
 export interface ServerDeps extends TwilioRouteDeps {
   healthCheck: () => Promise<void>;
   /** Shared secret the email Worker sends as a Bearer token. Null disables inbound email. */
   emailWebhookSecret?: string | null;
+  /** The /console web view. Left out (e.g. no CONSOLE_SECRET) means no console. */
+  console?: ConsoleDeps | null;
 }
 
 export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions = {}) {
@@ -27,5 +30,6 @@ export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions =
   await app.register(twilioRoutes, deps);
   await app.register(emailRoutes, { ...deps, emailWebhookSecret: deps.emailWebhookSecret ?? null });
   await app.register(personaRoutes, { store: deps.store });
+  if (deps.console) await app.register(consoleRoutes, deps.console);
   return app;
 }

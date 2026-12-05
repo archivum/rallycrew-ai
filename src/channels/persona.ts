@@ -7,7 +7,7 @@ import type { SendMessage } from './types.js';
 export const avatarUrl = (baseUrl: string, p: Persona) => `${baseUrl}/p/${p.agentId}/avatar.jpg?v=${p.avatarVersion}`;
 export const contactCardUrl = (baseUrl: string, p: Persona) => `${baseUrl}/p/${p.agentId}/contact.vcf?v=${p.avatarVersion}`;
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The email as HTML: the text, then a signature with her photo in place of the plain sign-off. */
 export function emailHtml(body: string, p: Persona, photoUrl: string): string {

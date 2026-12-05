@@ -120,7 +120,7 @@ export async function emailRoutes(app: FastifyInstance, deps: EmailRouteDeps) {
     log.info({ providerMessageId, attachments: kept.length }, 'inbound email');
 
     if (observed) {
-      await deps.store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'email_observed', detail: { from, to: headerTo, subject: subject || null, message_id: providerMessageId } });
+      await deps.store.audit({ clientId: channel.clientId, agentId: channel.agentId, conversationId: inbound.conversationId, action: 'email_observed', detail: { from, to: headerTo, subject: subject || null, message_id: providerMessageId } });
       log.info({ providerMessageId }, 'cc\'d email stored as context, no reply');
       return { ok: true, observed: true };
     }

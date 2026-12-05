@@ -65,7 +65,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   const status = agentRow.status ?? 'active';
   if (status !== 'active' && !session && !sender.roles.some((r) => r === 'owner' || r === 'approver')) {
     log.info({ client_id: channel.clientId, agent: tag, status }, 'inbound held: agent not live');
-    await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'inbound_held', detail: { status, from: job.from, in_reply_to: job.messageSid } });
+    await store.audit({ clientId: channel.clientId, agentId: channel.agentId, conversationId: job.conversationId, action: 'inbound_held', detail: { status, from: job.from, in_reply_to: job.messageSid } });
     return 'done';
   }
   const maxTurns = session ? MAX_TURNS + 2 : MAX_TURNS;
@@ -105,13 +105,13 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       if (!ok) continue;
       delivered++;
       await store.audit({
-        clientId: channel.clientId, agentId: channel.agentId, action: 'escalate_to_owner',
+        clientId: channel.clientId, agentId: channel.agentId, conversationId: job.conversationId, action: 'escalate_to_owner',
         detail: { reason, urgent, summary, owner_person_id: owner.personId, from: job.from, channel: channel.type, in_reply_to: job.messageSid },
       });
     }
     if (delivered === 0) {
       log.error({ client_id: channel.clientId }, 'escalation has no owner the agent can reach');
-      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'escalation_undelivered', detail: { reason: 'no reachable owner', summary } });
+      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, conversationId: job.conversationId, action: 'escalation_undelivered', detail: { reason: 'no reachable owner', summary } });
     }
   };
 
@@ -258,7 +258,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
 
     if (superseded) {
       log.info({ client_id: channel.clientId, agent: tag }, 'draft dropped: sender texted again');
-      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'draft_superseded', detail: { in_reply_to: job.messageSid } });
+      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, conversationId: job.conversationId, action: 'draft_superseded', detail: { in_reply_to: job.messageSid } });
       return 'superseded';
     }
     if (!responded) await fallbackEscalation('agent produced no response');

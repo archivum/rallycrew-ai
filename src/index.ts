@@ -2,7 +2,9 @@ import pg from 'pg';
 import { loadConfig } from './config.js';
 import { buildServer } from './server.js';
 import { createPgStore } from './store/pg.js';
-import { buildSendMessage } from './wiring.js';
+import { buildSendMessage, buildSystemEmail } from './wiring.js';
+import { createPgConsoleRepo } from './console/repo.js';
+import { runDigest } from './console/digest.js';
 import { createAuthTokenResolver } from './twilio/signature.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { handleInbound } from './agent/handle-inbound.js';
@@ -15,6 +17,8 @@ const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
 const store = createPgStore(pool);
 const sendMessage = buildSendMessage(config, store);
+const systemEmail = buildSystemEmail(config);
+const consoleRepo = createPgConsoleRepo(pool);
 const anthropic = new Anthropic({ timeout: 60_000 });
 const agentDeps = {
   store,
@@ -49,12 +53,15 @@ const app = await buildServer({
   resolveAuthToken: createAuthTokenResolver(config.twilioAccountSid, config.twilioAuthToken),
   publicBaseUrl: config.publicBaseUrl,
   emailWebhookSecret: config.emailWebhookSecret,
+  console: config.consoleSecret
+    ? { repo: consoleRepo, store, sendEmail: systemEmail, secret: config.consoleSecret, admins: config.consoleAdmins, baseUrl: config.publicBaseUrl }
+    : null,
   healthCheck: async () => {
     await pool.query('SELECT 1');
   },
 });
 
-// Background sweeper: expire approvals past 48h and send messages held for quiet hours.
+// Background sweeper: expire approvals past 48h, send messages held for quiet hours, and the daily digest.
 let sweeping = false;
 const sweeper = setInterval(async () => {
   if (sweeping) return;
@@ -62,6 +69,9 @@ const sweeper = setInterval(async () => {
   try {
     await expireApprovals(agentDeps, app.log);
     await flushOutbox(agentDeps, app.log);
+    if (systemEmail && config.digestTo.length) {
+      await runDigest({ repo: consoleRepo, sendEmail: systemEmail, to: config.digestTo, baseUrl: config.publicBaseUrl, log: app.log });
+    }
   } catch (err) {
     app.log.error({ client_id: null, err }, 'sweeper failed');
   } finally {

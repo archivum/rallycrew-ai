@@ -52,6 +52,8 @@ export interface AuditEntry {
   agentId: string | null;
   action: string;
   detail: Record<string, unknown>;
+  /** The conversation this happened in, so the console can show it in the timeline. */
+  conversationId?: string | null;
 }
 
 export interface AgentRecord {

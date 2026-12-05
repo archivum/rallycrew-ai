@@ -118,7 +118,7 @@ export async function requestApproval(deps: ApprovalDeps, req: ApprovalRequest):
     requester: req.requester, actionType: req.actionType, summary: req.summary, payload: req.payload,
   });
   await deps.store.audit({
-    clientId: channel.clientId, agentId: channel.agentId, action: 'request_approval',
+    clientId: channel.clientId, agentId: channel.agentId, conversationId: req.conversationId, action: 'request_approval',
     detail: { approval_id: approval.id, code: approval.code, action_type: req.actionType, summary: req.summary, requester: req.requester },
   });
   const requesterName = await nameOf(deps, channel.clientId, req.requester);
@@ -198,7 +198,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
     });
     await deps.store.setReplacedBy(target.id, revised.id);
     await deps.store.audit({
-      clientId: channel.clientId, agentId: channel.agentId, action: 'approval_edited',
+      clientId: channel.clientId, agentId: channel.agentId, conversationId: target.conversationId, action: 'approval_edited',
       detail: { approval_id: target.id, code: target.code, replaced_by: revised.id, new_code: revised.code, by: approver.personId, instruction: parsed.instruction },
     });
     const showRef = await needsRef(deps, channel.clientId);
@@ -215,7 +215,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
     return true;
   }
   await deps.store.audit({
-    clientId: channel.clientId, agentId: channel.agentId, action: 'approval_decided',
+    clientId: channel.clientId, agentId: channel.agentId, conversationId: target.conversationId, action: 'approval_decided',
     detail: { approval_id: target.id, code: target.code, status, by: approver.personId, note: parsed.note },
   });
 
@@ -261,7 +261,7 @@ export async function expireApprovals(deps: ApprovalDeps, log: FastifyBaseLogger
     try {
       const info = await agentInfo(deps, a.clientId, a.agentId);
       const conv = await deps.store.loadConversation(a.clientId, a.conversationId);
-      await deps.store.audit({ clientId: a.clientId, agentId: a.agentId, action: 'approval_expired', detail: { approval_id: a.id, code: a.code } });
+      await deps.store.audit({ clientId: a.clientId, agentId: a.agentId, conversationId: a.conversationId, action: 'approval_expired', detail: { approval_id: a.id, code: a.code } });
       if (a.payload.apply?.update_ids.length) {
         // Unconfirmed learning just lapses; nobody needs a message about it.
         await rejectUpdates(deps, a.clientId, a.agentId, a.payload.apply.update_ids, 'expired');
