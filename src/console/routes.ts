@@ -117,7 +117,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     if (!email || !(await access(email))) return html(reply, loginPage({ error: 'That link has expired or was already used. Ask for a new one.' }), 400);
     await deps.store.audit({ clientId: null, agentId: null, action: 'console_login', detail: { email, ip: req.ip } });
     reply.header('set-cookie', sessionCookie(signSession(email, deps.secret, now().getTime()), secure));
-    return reply.redirect('/console', 303);
+    return reply.redirect('/console/today', 303);
   });
 
   app.post('/console/code', async (req: FastifyRequest<{ Body: { email?: string; code?: string } }>, reply) => {
@@ -130,7 +130,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     if (!ok || !(await access(ok))) return retry("That code didn't work. Check it, or ask for a new one.");
     await deps.store.audit({ clientId: null, agentId: null, action: 'console_login', detail: { email: ok, ip: req.ip, via: 'code' } });
     reply.header('set-cookie', sessionCookie(signSession(ok, deps.secret, now().getTime()), secure));
-    return reply.redirect('/console', 303);
+    return reply.redirect('/console/today', 303);
   });
 
   app.post('/console/logout', async (_req, reply) => {

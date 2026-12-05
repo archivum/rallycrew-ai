@@ -192,10 +192,10 @@ function shell(title: string, content: string, o: ShellOpts): string {
   const navItem = (k: Nav, href: string, icon: string, label: string, count?: number) =>
     `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}${count ? `<span class="count">${count}</span>` : ''}</a>`;
   return `${head(title, `<meta name="v" content="${esc(o.version)}">`)}<body><div class="shell ${o.detail ? 'has-detail' : 'no-detail'}">
-<aside class="side">${BRAND}<nav class="nav">${navItem('inbox', '/console', 'inbox', 'Conversations')}${navItem('overview', '/console/today', 'grid', 'Overview', o.attention)}</nav>
+<aside class="side">${BRAND}<nav class="nav">${navItem('overview', '/console/today', 'grid', 'Overview', o.attention)}${navItem('inbox', '/console', 'inbox', 'Conversations')}</nav>
 <div class="foot">${esc(o.user)}<form method="post" action="/console/logout"><button>${ic('out')}Sign out</button></form></div></aside>
 <div class="main">${content}</div>
-<nav class="tabbar"><a href="/console" class="${o.nav === 'inbox' ? 'on' : ''}">${ic('inbox')}Conversations</a><a href="/console/today" class="${o.nav === 'overview' ? 'on' : ''}">${ic('grid')}Overview</a></nav>
+<nav class="tabbar"><a href="/console/today" class="${o.nav === 'overview' ? 'on' : ''}">${ic('grid')}Overview</a><a href="/console" class="${o.nav === 'inbox' ? 'on' : ''}">${ic('inbox')}Conversations</a></nav>
 </div>${o.poll ? POLL(o.poll) : ''}${o.script ?? ''}</body></html>`;
 }
 
@@ -445,6 +445,6 @@ ${card('Problems (last 3 days)', 'alert', d.problems.map((p) => link(p.conversat
 }
 
 export const MANIFEST = JSON.stringify({
-  name: 'Rally Crew console', short_name: 'Rally Crew', start_url: '/console', scope: '/console', display: 'standalone',
+  name: 'Rally Crew console', short_name: 'Rally Crew', start_url: '/console/today', scope: '/console', display: 'standalone',
   background_color: '#fbfcfd', theme_color: '#fbfcfd', icons: [{ src: '/console/icon.png', sizes: '180x180', type: 'image/png' }, { src: '/console/icon-512.png', sizes: '512x512', type: 'image/png' }],
 });
