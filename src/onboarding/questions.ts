@@ -8,24 +8,23 @@ import type { OnboardingQuestion } from '../store/types.js';
 
 const q = (id: string, topic: string, question: string, required = true): OnboardingQuestion => ({ id, topic, question, required });
 
-export const CORE_QUESTIONS: OnboardingQuestion[] = [
-  q('core.business_name', 'business', 'How should I refer to the business with customers (name, and anything to avoid)?'),
-  q('core.hours', 'business', 'What are your business hours, and when should I say someone will get back to people?'),
-  q('core.escalation', 'escalation', 'Who should I alert when something needs a person, and what counts as urgent enough to alert right away?'),
-  q('core.approvals', 'approvals', 'What do you want to approve yourself before I tell anyone yes?'),
-  q('core.quiet_hours', 'escalation', 'Is it ok if I only message you between 8am and 9pm unless it\'s an emergency?', false),
-  q('core.tone', 'voice', 'How should I sound: more formal, or friendly and casual? Anything you never want me to say?', false),
-  q('core.never', 'boundaries', 'Is there anything I should never do or promise, even if asked nicely?'),
-];
+/**
+ * Core questions: none. The platform already knows the basics, and asking them only adds
+ * friction: agents work 24/7, the point of contact gets alerts and approvals, the tone is
+ * concise and friendly, and the hard rules cover what an agent must never do.
+ * Things worth telling the client (quiet hours, CC habit) go in the welcome message.
+ */
+export const CORE_QUESTIONS: OnboardingQuestion[] = [];
 
+/** `{email}` is replaced with the agent's own email address when the session starts. */
 export const TEMPLATE_QUESTIONS: Record<string, OnboardingQuestion[]> = {
   property_manager: [
-    q('pm.properties', 'properties', 'Which properties and units do I look after, and which are long-term rentals vs short stays?'),
-    q('pm.tenants', 'people', 'Who lives in each long-term unit? Names, and a phone or email for each if you have them.'),
-    q('pm.contacts', 'people', 'Who else should I know about: cleaners, handyman, plumber, property manager? Name, what they do, and how to reach them.'),
-    q('pm.utilities', 'bills', 'Which bills come to you (utilities, rentals like a water heater)? For each: the provider, the account number (last 4 digits is fine), which property and unit it covers, roughly when it arrives, and how it is split between tenants, if at all.'),
-    q('pm.house_rules', 'properties', 'Any house rules I should share or enforce: parking, garbage days, noise, pets, smoking?', false),
-    q('pm.access', 'properties', 'How do guests and tenants get in (codes, lockbox, keys), and what can I share vs keep private?', false),
+    q('pm.properties', 'properties', 'Which properties do I look after? For each: the address, the units, and whether it\'s rented long-term or to short-stay guests.'),
+    q('pm.tenants', 'people', 'Who lives in each long-term unit? Name, and a phone or email for each.'),
+    q('pm.contacts', 'people', 'Who else should I know about, like cleaners, a handyman or a plumber? Share their names and contact details.'),
+    q('pm.bills', 'bills', 'Bills: just forward your recent utility and rental bills to me at {email} and I\'ll pick up the details myself. Going forward, forwarding new ones as they arrive is all I need.'),
+    q('pm.house_rules', 'properties', 'Any house rules, welcome notes or templates you already send tenants or guests? Feel free to forward them.', false),
+    q('pm.access', 'properties', 'How do guests and tenants get in (codes, lockbox, keys), and what can I share versus keep private?', false),
   ],
   invoicing: [],
   intake: [],
@@ -50,8 +49,9 @@ export function parseClientQuestions(markdown: string): OnboardingQuestion[] {
   return out;
 }
 
-export function buildQuestionList(template: string, clientQuestions: OnboardingQuestion[] = []): OnboardingQuestion[] {
-  return [...CORE_QUESTIONS, ...(TEMPLATE_QUESTIONS[template] ?? []), ...clientQuestions];
+export function buildQuestionList(template: string, clientQuestions: OnboardingQuestion[] = [], vars: { email?: string | null } = {}): OnboardingQuestion[] {
+  const fill = (x: OnboardingQuestion) => ({ ...x, question: x.question.replace('{email}', vars.email || 'my email address') });
+  return [...CORE_QUESTIONS, ...(TEMPLATE_QUESTIONS[template] ?? []), ...clientQuestions].map(fill);
 }
 
 const SECTIONS: [prefix: string, title: string][] = [['core.', 'The basics'], ['pm.', 'Your properties'], ['client.', 'Specific to you']];

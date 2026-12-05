@@ -194,6 +194,17 @@ export function createPgStore(pool: pg.Pool): Store {
       return rows[0] ? { channel: toChannel(rows[0]), counterpart: rows[0].counterpart } : null;
     },
 
+    async unansweredAttachments(clientId: string, conversationId: string) {
+      const { rows } = await pool.query(
+        `SELECT a.filename, a.content_type, a.content FROM attachments a JOIN messages m ON m.id = a.message_id
+          WHERE a.client_id = $1 AND m.conversation_id = $2 AND m.direction = 'in'
+            AND m.created_at > COALESCE((SELECT max(created_at) FROM messages WHERE client_id = $1 AND conversation_id = $2 AND direction = 'out'), '-infinity')
+          ORDER BY m.created_at, a.created_at LIMIT 10`,
+        [clientId, conversationId],
+      );
+      return rows.map((r) => ({ filename: r.filename, contentType: r.content_type, content: r.content as Buffer }));
+    },
+
     async saveAttachments(clientId, messageId, files) {
       for (const f of files) {
         await pool.query(

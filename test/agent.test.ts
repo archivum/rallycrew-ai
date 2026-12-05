@@ -251,3 +251,31 @@ test('with canSupersede off, or for urgent escalations, the reply goes out anywa
     assert.ok(s.sent.some((m) => m.to === TENANT));
   }
 });
+
+test('attachments on unanswered messages are sent to the model as documents and images; others are skipped', async () => {
+  const { readableAttachments } = await import('../src/agent/handle-inbound.js');
+  const blocks = readableAttachments([
+    { filename: 'EBill.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1') },
+    { filename: 'leak.JPG', contentType: 'image/jpeg', content: Buffer.from([0xff, 0xd8]) },
+    { filename: 'bill.pdf', contentType: 'application/octet-stream', content: Buffer.from('%PDF-2') },
+    { filename: 'notes.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', content: Buffer.from('x') },
+  ]);
+  assert.deepEqual(blocks.map((b) => b.type), ['document', 'image', 'document']);
+  assert.equal((blocks[0] as { title?: string }).title, 'EBill.pdf');
+
+  const s = makeStore();
+  const calls: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming[] = [];
+  const createMessage: CreateMessage = async (p) => { calls.push(structuredClone(p)); return msg([toolUse('reply', { text: 'Got the bill, thanks.' })]); };
+  const deps = { store: s.store, sendMessage: s.sendMessage, createMessage, model: 'test' };
+  const a = (await s.store.recordInbound({ channel, from: OWNER, body: 'Here is the bill\n\n[Attached: EBill.pdf (1 KB)]', providerMessageId: 'a1' }))!;
+  await s.store.saveAttachments(channel.clientId, a.messageId, [{ filename: 'EBill.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1') }]);
+  await handleInbound(deps, { channel, conversationId: a.conversationId, from: OWNER, body: 'Here is the bill', messageSid: 'a1' }, log);
+  const last = calls[0].messages.at(-1)!;
+  assert.ok(Array.isArray(last.content));
+  assert.equal((last.content as { type: string }[])[0].type, 'document');
+
+  // Once answered, the next turn doesn't resend it.
+  const b = (await s.store.recordInbound({ channel, from: OWNER, body: 'thanks', providerMessageId: 'a2' }))!;
+  await handleInbound(deps, { channel, conversationId: b.conversationId, from: OWNER, body: 'thanks', messageSid: 'a2' }, log);
+  assert.equal(typeof calls[1].messages.at(-1)!.content, 'string');
+});

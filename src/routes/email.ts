@@ -19,6 +19,9 @@ export interface InboundEmailPayload {
   html?: string | null;
   /** True for vacation replies, bounces and list mail (Auto-Submitted / Precedence headers). */
   auto_submitted?: boolean;
+  /** Addresses in the To and Cc headers (not the envelope). Missing from older Workers. */
+  header_to?: string[];
+  header_cc?: string[];
   attachments?: { filename: string; content_type: string; content: string /* base64 */ }[];
 }
 
@@ -85,7 +88,12 @@ export async function emailRoutes(app: FastifyInstance, deps: EmailRouteDeps) {
 
     const subject = p.subject?.trim() ?? '';
     const isReply = !!p.in_reply_to || /^re:/i.test(subject);
+    // CC'd or BCC'd: Kira reads along (the email joins the history) but never replies.
+    const headerTo = (p.header_to ?? []).map((a) => a.toLowerCase());
+    const observed = headerTo.length > 0 && !headerTo.includes(to.toLowerCase());
+    const others = headerTo.filter((a) => a !== from.toLowerCase());
     const parts = [
+      observed ? `[CC'd for your information: this email was written to ${others.join(', ') || 'someone else'}, not to you. Don't reply to it; use it as context.]` : '',
       subject && !isReply ? `Subject: ${subject}` : '',
       replyText || '(no text)',
       files.length ? `[Attached: ${files.map((f) => `${f.filename} (${kb(f.content.length)})`).join(', ')}]` : '',
@@ -110,6 +118,12 @@ export async function emailRoutes(app: FastifyInstance, deps: EmailRouteDeps) {
     if (kept.length) await deps.store.saveAttachments(channel.clientId, inbound.messageId, kept);
     if (kept.length < files.length) log.warn({ dropped: files.length - kept.length }, 'dropped empty or oversized attachments');
     log.info({ providerMessageId, attachments: kept.length }, 'inbound email');
+
+    if (observed) {
+      await deps.store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'email_observed', detail: { from, to: headerTo, subject: subject || null, message_id: providerMessageId } });
+      log.info({ providerMessageId }, 'cc\'d email stored as context, no reply');
+      return { ok: true, observed: true };
+    }
 
     const job: InboundJob = { channel, conversationId: inbound.conversationId, from, body, messageSid: providerMessageId };
     runInBackground(() =>

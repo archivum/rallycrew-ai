@@ -103,6 +103,12 @@ export class MemoryStore implements Store {
   async recordOutbound({ conversationId, body, providerMessageId, at }: { conversationId: string; body: string; providerMessageId: string; at?: Date }) {
     this.messages.push({ id: randomUUID(), conversationId, direction: 'out', body, providerMessageId, metadata: {}, t: at ? at.getTime() + 0.5 : this.tick() });
   }
+  async unansweredAttachments(clientId: string, conversationId: string) {
+    const msgs = this.messages.filter((m) => m.conversationId === conversationId);
+    const lastOut = Math.max(-Infinity, ...msgs.filter((m) => m.direction === 'out').map((m) => m.t));
+    const ids = new Set(msgs.filter((m) => m.direction === 'in' && m.t > lastOut).map((m) => m.id));
+    return this.attachments.filter((a) => a.clientId === clientId && ids.has(a.messageId)).map(({ filename, contentType, content }) => ({ filename, contentType, content }));
+  }
   async saveAttachments(clientId: string, messageId: string, files: NewAttachment[]) {
     for (const f of files) this.attachments.push({ ...f, clientId, messageId });
   }

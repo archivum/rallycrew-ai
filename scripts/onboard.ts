@@ -68,20 +68,22 @@ try {
     if (await store.activeSession(clientId, agentRow.id, person!)) fail(`An onboarding with ${person} is already in progress (see: onboard -- status ${clientSlug})`);
 
     const clientQuestions = questionsFile ? parseClientQuestions(readFileSync(questionsFile, 'utf8')) : [];
-    const questions = buildQuestionList(agentRow.template, clientQuestions);
+    const emailCh = await store.findAgentChannel(clientId, agentRow.id, 'email');
+    const questions = buildQuestionList(agentRow.template, clientQuestions, { email: emailCh?.address });
     const name = displayName(who.name, person!);
     const first = name.startsWith('+') || name.includes('@') ? '' : ` ${name.split(' ')[0]}`;
-    const intro = `it's ${persona}, the new assistant for ${agentRow.legal_name}. I'll be answering tenant and guest messages, and I'll check with you before anything important.`;
+    const quiet = `I'll only message you between 8am and 9pm unless it's an emergency.`;
     const body = via === 'email'
       ? [
           `Hi${first},`,
-          `This is ${intro.replace(/^it's /, '')}`,
-          `To get set up, I have a few questions, all below so you can answer in one go. Just hit reply and answer under each one, or by number. Short answers are fine, skip anything that doesn't apply, and if you'd rather do it in pieces, that works too.`,
+          `I'm ${persona}, and I'll be working with you as your assistant: answering tenant and guest messages around the clock, and checking with you before anything important. ${quiet}`,
+          `To get set up, a few questions below. Just hit reply and answer under each one, or by number. Short answers are fine, and skip anything that doesn't apply.`,
           questionnaireText(questions),
-          `Thanks! I'll send a quick summary of everything for you to confirm.`,
-          `${persona}\n${agentRow.legal_name}`,
+          ...(emailCh ? [`One habit that helps: CC me (${emailCh.address}) on your emails with tenants, guests and contractors. I'll read along so I'm always up to date, and I won't jump into those threads.`] : []),
+          `Thanks! Once you've replied, I'll send a quick summary for you to confirm.`,
+          persona,
         ].join('\n\n')
-      : `Hi${first}, ${intro} To get set up I have a few quick questions. It takes about 10 minutes, and you can stop and pick up anytime. Reply whenever you're ready.`;
+      : `Hi${first}, I'm ${persona}, and I'll be working with you as your assistant: answering tenants and guests around the clock and checking with you before anything important. ${quiet} To get set up I have a few quick questions. Reply whenever you're ready.`;
 
     const session = await store.createSession({ clientId, agentId: agentRow.id, address: person!, channelType: via!, questions });
     const conversationId = await store.ensureConversation(channel, person!);

@@ -248,3 +248,32 @@ test('forwarded mail keeps the forwarded part (Gmail marker, Apple marker, Outlo
   assert.equal(stripQuotedReply('Sounds good\n\nOn Thu, Kira wrote:\n> old', 'Re: hi'), 'Sounds good');
   assert.equal(stripQuotedReply('Sounds good\n\nFrom: Kira\nSent: Monday\nold stuff', 'RE: hi'), 'Sounds good');
 });
+
+test('email webhook: CC or BCC means read along: stored with a note, audited, no reply', async () => {
+  const { post, jobs, store, settle, audits } = await emailApp();
+  const res = await post({ ...base, message_id: '<cc@x>', from: 'mike@example.com', subject: 'Furnace visit', text: 'Hi Anna, the technician comes Tuesday.', header_to: ['anna@example.com'], header_cc: [KIRA_EMAIL] });
+  await settle();
+  assert.equal(res.json().observed, true);
+  assert.equal(jobs.length, 0, 'the agent never runs');
+  const stored = store.history(store.conversationWith('mike@example.com')!).at(-1)!;
+  assert.match(stored.body, /^\[CC'd for your information: this email was written to anna@example\.com, not to you\. Don't reply to it; use it as context\.\]/);
+  assert.match(stored.body, /technician comes Tuesday/);
+  assert.ok(audits.some((a) => a.action === 'email_observed'));
+
+  // BCC (in neither header) is the same; in To, she answers; no headers (older Worker) means To.
+  await post({ ...base, message_id: '<bcc@x>', header_to: ['anna@example.com'], header_cc: [] });
+  await post({ ...base, message_id: '<to@x>', header_to: ['anna@example.com', KIRA_EMAIL] });
+  await post({ ...base, message_id: '<old@x>' });
+  await settle();
+  assert.equal(jobs.length, 2);
+});
+
+test('worker payload: To and Cc headers, groups flattened, lowercased', async () => {
+  const { buildPayload } = await import('../workers/email/src/payload.js');
+  const p = buildPayload({ from: 'mike@example.com', to: 'kira@agents.rallycrew.ai' }, {
+    to: [{ address: 'Anna@Example.com' }, { name: 'Team', group: [{ address: 'b@x.com' }] }],
+    cc: [{ address: 'KIRA@agents.rallycrew.ai' }],
+  });
+  assert.deepEqual(p.header_to, ['anna@example.com', 'b@x.com']);
+  assert.deepEqual(p.header_cc, ['kira@agents.rallycrew.ai']);
+});

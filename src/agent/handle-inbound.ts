@@ -177,6 +177,14 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     for (let i = history.length - 1; i >= 0 && history[i].direction === 'in'; i--) unanswered.unshift(history[i].body);
     if (unanswered.length) quotedBody = unanswered.join(' / ');
     if (messages.length === 0) messages.push({ role: 'user', content: job.body });
+    // PDFs and photos on the messages being answered now are read directly; older ones stay as names.
+    const files = readableAttachments(await store.unansweredAttachments(channel.clientId, job.conversationId));
+    if (files.length) {
+      const last = messages[messages.length - 1];
+      const text = typeof last.content === 'string' ? [{ type: 'text' as const, text: last.content }] : (last.content ?? []);
+      last.content = [...files, ...text];
+      log.info({ client_id: channel.clientId, attachments: files.length }, 'attachments sent to the model');
+    }
 
     const permitted = allowedTools(agentRow.template, config.tools);
     if (session) permitted.push('remember', 'complete_onboarding');
@@ -273,6 +281,27 @@ const CHANNEL_TAG: Record<string, string> = { sms: '[by text]', whatsapp: '[on W
  * History as alternating turns. Messages from the person's other channels are tagged
  * (e.g. "[by email]") so the agent knows where they were said.
  */
+const READABLE_IMAGES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+/** Most the model reads per turn: a few bills or photos, not a whole archive. */
+const MAX_FILES = 5, MAX_FILE_BYTES = 10 * 1024 * 1024, MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+
+export function readableAttachments(files: { filename: string; contentType: string; content: Buffer }[]): Anthropic.Beta.BetaContentBlockParam[] {
+  const out: Anthropic.Beta.BetaContentBlockParam[] = [];
+  let total = 0;
+  for (const f of files) {
+    const type = f.contentType.split(';')[0].trim().toLowerCase();
+    const pdf = type === 'application/pdf' || (type === 'application/octet-stream' && /\.pdf$/i.test(f.filename));
+    const image = READABLE_IMAGES.includes(type);
+    if ((!pdf && !image) || f.content.length > MAX_FILE_BYTES || total + f.content.length > MAX_TOTAL_BYTES || out.length >= MAX_FILES) continue;
+    total += f.content.length;
+    const data = f.content.toString('base64');
+    out.push(pdf
+      ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data }, title: f.filename }
+      : { type: 'image', source: { type: 'base64', media_type: type as 'image/jpeg', data } });
+  }
+  return out;
+}
+
 export function toMessageParams(
   history: { direction: 'in' | 'out'; body: string; channel?: string }[], current?: string,
 ): Anthropic.Beta.BetaMessageParam[] {

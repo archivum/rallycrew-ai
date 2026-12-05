@@ -3,6 +3,8 @@
 
 export interface ParsedEmail {
   from?: { address?: string; name?: string };
+  to?: { address?: string; name?: string; group?: { address?: string }[] }[];
+  cc?: { address?: string; name?: string; group?: { address?: string }[] }[];
   subject?: string;
   messageId?: string;
   inReplyTo?: string;
@@ -39,6 +41,11 @@ function toBase64(content: ArrayBuffer | Uint8Array | string): { b64: string; si
   return { b64: btoa(bin), size: bytes.length };
 }
 
+/** Addresses from a To/Cc header (groups flattened), lowercased. */
+function addresses(list: ParsedEmail['to']): string[] {
+  return (list ?? []).flatMap((a) => (a.group ? a.group.map((g) => g.address) : [a.address])).filter((x): x is string => !!x).map((x) => x.toLowerCase());
+}
+
 export function buildPayload(envelope: Envelope, email: ParsedEmail) {
   let budget = MAX_ATTACHMENT_TOTAL;
   const attachments: { filename: string; content_type: string; content: string }[] = [];
@@ -61,6 +68,9 @@ export function buildPayload(envelope: Envelope, email: ParsedEmail) {
     text: email.text ?? null,
     html: email.html ?? null,
     auto_submitted: isAutomatic(email),
+    // Who the mail was written to: Kira only replies when she's in To, and reads along when CC'd or BCC'd.
+    header_to: addresses(email.to),
+    header_cc: addresses(email.cc),
     attachments,
     skipped_attachments: skipped,
   };

@@ -60,7 +60,7 @@ test('parseClientQuestions: list items, optional prefix, ids', () => {
     ['client.3', true, 'How do tenants pay rent?'],
   ]);
   const all = buildQuestionList('property_manager', qs);
-  assert.ok(all.some((q) => q.id === 'core.hours') && all.some((q) => q.id === 'pm.tenants') && all.at(-1)!.id === 'client.3');
+  assert.ok(all.some((q) => q.id === 'pm.properties') && all.some((q) => q.id === 'pm.tenants') && !all.some((q) => q.id.startsWith('core.')) && all.at(-1)!.id === 'client.3');
 });
 
 test('a guest cannot teach Kira; nothing is stored', async () => {
@@ -113,8 +113,8 @@ test('EDIT on a learning approval asks for NO plus corrections', async () => {
 
 test('onboarding: staged across turns, recap, one batch approval, YES saves all and thanks Mike', async () => {
   const w = world({ status: 'onboarding', responses: [
-    msg([fact('hours', 'Le Chi answers between 9am and 6pm on weekdays.', ['core.hours']), reply('Great. Who should I call in an emergency?')]),
-    msg([contact('Ana Lopez', 'tenant', '+14165550111', ['pm.tenants']), fact('emergency', 'In an emergency, call Mike Lechi.', ['core.escalation']), reply('Got it. Here\'s what I have... Does that look right?')]),
+    msg([fact('properties', 'Le Chi looks after 144 Bold St, Hamilton: two long-term units.', ['pm.properties']), reply('Great. Who lives in each unit?')]),
+    msg([contact('Ana Lopez', 'tenant', '+14165550111', ['pm.tenants']), fact('plumber', 'The plumber is Dave.', ['pm.contacts']), reply('Got it. Here\'s what I have... Does that look right?')]),
     msg([toolUse('complete_onboarding', {}, 'tu-done'), reply('Thanks Mike! I\'ll confirm once it\'s all saved.')]),
   ] });
   const session = await w.startSession(MIKE, ['Who mows the lawn?']);
@@ -122,18 +122,18 @@ test('onboarding: staged across turns, recap, one batch approval, YES saves all 
   assert.equal(w.store.updates[0].status, 'staged');
   const system = JSON.stringify(w.calls[0].system);
   assert.match(system, /client\.1/);
-  assert.match(system, /core\.hours/);
+  assert.match(system, /pm\.properties/);
   assert.deepEqual(w.calls[0].tools!.map((t) => t.name).sort(), ['complete_onboarding', 'escalate_to_owner', 'remember', 'reply', 'request_approval']);
 
   await w.text(MIKE, 'Call me. Ana Lopez is the upper tenant, +14165550111');
-  assert.deepEqual([...w.store.sessions[0].covered].sort(), ['core.escalation', 'core.hours', 'pm.tenants']);
-  assert.match(JSON.stringify(w.calls[1].system), /Le Chi answers between 9am/, 'saved items shown back to the model');
+  assert.deepEqual([...w.store.sessions[0].covered].sort(), ['pm.contacts', 'pm.properties', 'pm.tenants']);
+  assert.match(JSON.stringify(w.calls[1].system), /Le Chi looks after 144 Bold St/, 'saved items shown back to the model');
   assert.equal(w.store.approvals.length, 0, 'nothing goes for approval mid-session');
 
   await w.text(MIKE, 'Yes that looks right');
   assert.equal(w.store.sessions[0].status, 'submitted');
   assert.equal(w.store.approvals.length, 1);
-  assert.match(to(w.sent, OWNER)[0], /Mike Lechi finished onboarding with Kira\. Save these 3\?\n1\. hours: .*\n2\. New tenant: Ana Lopez/);
+  assert.match(to(w.sent, OWNER)[0], /Mike Lechi finished onboarding with Kira\. Save these 3\?\n1\. properties: .*\n2\. New tenant: Ana Lopez/);
   assert.ok(w.store.updates.every((u) => u.status === 'pending'));
 
   await w.text(OWNER, 'YES');
@@ -176,16 +176,16 @@ test('email onboarding: the questionnaire is one numbered list, and Kira is told
   const { questionnaireText } = await import('../src/onboarding/questions.js');
   const qs = buildQuestionList('property_manager', parseClientQuestions('- Who mows the lawn?'));
   const text = questionnaireText(qs);
-  assert.match(text, /^THE BASICS\n1\. /);
-  assert.match(text, /YOUR PROPERTIES\n8\. /);
+  assert.match(text, /^YOUR PROPERTIES\n1\. Which properties/);
+  assert.doesNotMatch(text, /BASICS|business hours/i);
   assert.match(text, new RegExp(`SPECIFIC TO YOU\\n${qs.length}\\. Who mows the lawn\\?$`));
-  assert.match(text, /account number/);
+  assert.match(text, /forward your recent utility and rental bills to me at my email address/);
 
-  const w = world({ responses: [msg([fact('hours', 'Le Chi is 24/7.', ['core.hours']), reply('Thanks! Still need 3 and 8.')])] });
+  const w = world({ responses: [msg([fact('properties', '144 Bold St, two units.', ['pm.properties']), reply('Thanks! Still need 2 and 3.')])] });
   await w.store.createSession({ clientId: channel.clientId, agentId: channel.agentId, address: MIKE, channelType: 'email', questions: qs });
-  await w.text(MIKE, '2. we are 24/7');
+  await w.text(MIKE, '1. 144 Bold St, two units');
   const system = JSON.stringify(w.calls[0].system);
   assert.match(system, /Then send ONE email/);
-  assert.match(system, /\[core\.escalation\] Q3:/);
+  assert.match(system, /\[pm\.tenants\] Q2:/);
   assert.doesNotMatch(system, /Ask one or two questions at a time/);
 });

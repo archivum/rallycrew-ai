@@ -236,3 +236,15 @@ test('persona: photo, profile, one contact card per number', async () => {
   assert.ok(await store.findChannel('sms', '+14165550100'));
   await pool.query(`UPDATE agents SET status = 'active' WHERE id = $1`, [agentId]);
 });
+
+test('attachments: only those on messages not yet answered', async () => {
+  const a = (await store.recordInbound({ channel, from: '+14165552222', body: 'bill 1', providerMessageId: 'att1' }))!;
+  await store.saveAttachments(channel.clientId, a.messageId, [{ filename: 'one.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1') }]);
+  assert.deepEqual((await store.unansweredAttachments(channel.clientId, a.conversationId)).map((f) => f.filename), ['one.pdf']);
+  await store.recordOutbound({ clientId: channel.clientId, conversationId: a.conversationId, body: 'got it', providerMessageId: 'att-o1' });
+  assert.deepEqual(await store.unansweredAttachments(channel.clientId, a.conversationId), []);
+  const b = (await store.recordInbound({ channel, from: '+14165552222', body: 'bill 2', providerMessageId: 'att2' }))!;
+  await store.saveAttachments(channel.clientId, b.messageId, [{ filename: 'two.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-2') }]);
+  const got = await store.unansweredAttachments(channel.clientId, b.conversationId);
+  assert.deepEqual([got.map((f) => f.filename), got[0].content.toString()], [['two.pdf'], '%PDF-2']);
+});

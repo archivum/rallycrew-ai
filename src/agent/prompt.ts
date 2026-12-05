@@ -22,7 +22,7 @@ export interface SenderContext {
 const CHANNEL_STYLE = {
   sms: (_persona: string, _business: string) => `- This conversation is by SMS text message. Keep it short, ideally under 300 characters, at most 2 short paragraphs.`,
   whatsapp: (_persona: string, _business: string) => `- This conversation is on WhatsApp. Keep it short and conversational, at most 2 short paragraphs.`,
-  email: (persona: string, business: string) => `- This conversation is by email. Write a short, complete email body: a greeting with their first name if you know it, a few short paragraphs, then sign off as "${persona}" on one line and "${business}" on the next. The subject line and threading are handled for you; don't write a subject. Still plain text, and still concise.`,
+  email: (persona: string, business: string) => `- This conversation is by email. Write a short, complete email body: a greeting with their first name if you know it, a few short paragraphs, then sign off with just "${persona}" on its own line (a signature with your photo is added for you). The subject line and threading are handled for you; don't write a subject. Still plain text, and still concise.`,
 } as const;
 
 /**
@@ -63,6 +63,7 @@ function onboardingSection(o: OnboardingContext, business: string, who: string):
           `- Save each useful answer with remember, one fact or one contact per call, listing the question ids it covers. Then reply with your next question.`,
         ]),
     `- Skip anything your knowledge already answers (or confirm it in one line).`,
+    `- If they forward bills, save one fact per bill: the provider, the account number (last 4 digits), the service address if shown, and roughly when it arrives. Never save amounts. A forwarded bill covers the bills question.`,
     `- They can stop anytime and pick up later. If they say later or go quiet, that's fine; say so warmly.`,
     `- Ask optional questions only if the conversation has room for them.`,
     `- When the required questions are covered (or they want to stop for good), send a short recap of what you saved and ask them to confirm. Once they confirm (save any corrections first), call complete_onboarding, then thank them with reply.`,

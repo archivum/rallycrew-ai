@@ -226,6 +226,8 @@ export interface Store {
   /** Stores an inbound message. Returns null when provider_message_id was already seen (webhook retry). */
   recordInbound(msg: InboundRecord): Promise<{ conversationId: string; messageId: string } | null>;
   saveAttachments(clientId: string, messageId: string, files: NewAttachment[]): Promise<void>;
+  /** Attachments on inbound messages the agent hasn't answered yet (since its last outbound), oldest first. */
+  unansweredAttachments(clientId: string, conversationId: string): Promise<NewAttachment[]>;
   /** Metadata of the latest inbound email in a conversation, for threading replies. */
   lastInboundEmailMeta(clientId: string, conversationId: string): Promise<EmailMeta | null>;
   /** The agent's channel of a given type, e.g. its SMS number for texting staff. */
