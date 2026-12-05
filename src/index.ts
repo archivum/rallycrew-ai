@@ -14,7 +14,7 @@ const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
 const store = createPgStore(pool);
-const sendMessage = buildSendMessage(config);
+const sendMessage = buildSendMessage(config, store);
 const anthropic = new Anthropic({ timeout: 60_000 });
 const agentDeps = {
   store,

@@ -21,6 +21,8 @@ interface Outbox extends OutboxItem { sendAfter: Date; status: 'pending' | 'send
 
 export class MemoryStore implements Store {
   channels: ChannelRecord[] = [];
+  assets = new Map<string, { contentType: string; bytes: Buffer; updatedAt: Date }>();
+  cardsSent = new Set<string>();
   agents: MemoryAgent[] = [];
   people: (MemoryPerson & { clientId: string })[] = [];
   sessions: OnboardingSession[] = [];
@@ -52,6 +54,29 @@ export class MemoryStore implements Store {
     return this.conversations.find((c) => c.counterpart === counterpart)?.id;
   }
 
+  async persona(agentId: string) {
+    const a = this.agents.find((x) => x.id === agentId);
+    if (!a) return null;
+    const ch = (t: string) => this.channels.find((c) => c.agentId === agentId && c.type === t)?.address ?? null;
+    const asset = this.assets.get(`${agentId}:avatar`);
+    const name = (a.config as { persona_name?: string } | null)?.persona_name ?? 'Your assistant';
+    return { clientId: a.clientId, agentId, name, business: a.clientName, phone: ch('sms'), email: ch('email'), avatarVersion: asset ? String(asset.updatedAt.getTime()) : null };
+  }
+  async getAsset(agentId: string, kind: 'avatar') {
+    return this.assets.get(`${agentId}:${kind}`) ?? null;
+  }
+  async setAsset(_clientId: string, agentId: string, kind: 'avatar', contentType: string, bytes: Buffer) {
+    this.assets.set(`${agentId}:${kind}`, { contentType, bytes, updatedAt: this.now() });
+  }
+  async claimContactCard(_clientId: string, agentId: string, address: string) {
+    const k = `${agentId}:${address}`;
+    if (this.cardsSent.has(k)) return false;
+    this.cardsSent.add(k);
+    return true;
+  }
+  async releaseContactCard(agentId: string, address: string) {
+    this.cardsSent.delete(`${agentId}:${address}`);
+  }
   async findChannel(type: ChannelType, address: string) {
     return this.channels.find((c) => c.type === type && c.address === address) ?? null;
   }

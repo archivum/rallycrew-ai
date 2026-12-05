@@ -5,6 +5,7 @@
 //   npm run profile -- export <client> <agent> > kira.json       (edit the file, then:)
 //   npm run profile -- import <client> <agent> kira.json --note "why"
 //   npm run profile -- rollback <client> <agent> <version> --note "why"
+//   npm run profile -- avatar <client> <agent> photo.jpg       (square JPEG or PNG, ~400px, under 500 KB)
 // Every change is saved as a new version (a database trigger does it), so a rollback
 // is itself a new version and nothing is ever lost.
 import { readFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ const [cmd, clientSlug, agentSlug, ...rest] = args;
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 
 if (!process.env.DATABASE_URL) fail('DATABASE_URL is not set');
-if (!cmd || !clientSlug || !agentSlug) fail('Usage: npm run profile -- history|show|diff|export|import|rollback <client> <agent> ...');
+if (!cmd || !clientSlug || !agentSlug) fail('Usage: npm run profile -- history|show|diff|export|import|rollback|avatar <client> <agent> ...');
 
 interface Version extends ProfileSnapshot { version: number; changed_by: string | null; note: string | null; created_at: Date }
 
@@ -75,6 +76,18 @@ try {
     const data = JSON.parse(readFileSync(file, 'utf8')) as { config?: unknown; knowledge?: unknown };
     if (typeof data.config !== 'object' || data.config === null || typeof data.knowledge !== 'string') fail('File must be {"config": {...}, "knowledge": "..."} as made by export');
     await write(data.config, data.knowledge as string, note);
+  } else if (cmd === 'avatar') {
+    const file = rest[0] ?? fail('Usage: avatar <client> <agent> photo.jpg');
+    const bytes = readFileSync(file);
+    const type = bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : bytes[0] === 0x89 && bytes[1] === 0x50 ? 'image/png' : fail('The photo must be a JPEG or PNG');
+    if (bytes.length > 500 * 1024) fail(`The photo is ${Math.round(bytes.length / 1024)} KB; make it under 500 KB (about 400x400) so texts can carry it.`);
+    await db.query(
+      `INSERT INTO agent_assets (agent_id, client_id, kind, content_type, bytes) VALUES ($1, $2, 'avatar', $3, $4)
+       ON CONFLICT (agent_id, kind) DO UPDATE SET content_type = EXCLUDED.content_type, bytes = EXCLUDED.bytes, updated_at = now()`,
+      [agent.id, agent.client_id, type, bytes],
+    );
+    await db.query(`INSERT INTO audit_log (client_id, agent_id, action, detail) VALUES ($1, $2, 'avatar_set', $3)`, [agent.client_id, agent.id, { bytes: bytes.length, type, by: userInfo().username }]);
+    console.log(`Photo set for ${clientSlug}.${agentSlug} (${Math.round(bytes.length / 1024)} KB). Emails show it now; each number gets the contact card with its next text.`);
   } else if (cmd === 'rollback') {
     const target = pick(await versions(), rest[0] ?? fail('Usage: rollback <client> <agent> <version> --note "why"'));
     await write(target.config, target.knowledge, note ?? `rollback to v${target.version}`);

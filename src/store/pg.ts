@@ -11,6 +11,7 @@ const toUpdate = (r: any): AgentUpdate => ({
   kind: r.kind, payload: r.payload, status: r.status, approvalId: r.approval_id, createdAt: r.created_at,
 });
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANNEL_COLUMNS = `ch.id, ch.client_id, c.slug AS client_slug, ch.agent_id, a.slug AS agent_slug,
                 ch.type, ch.address, ch.provider, ch.provider_ref`;
 
@@ -118,6 +119,46 @@ export function createPgStore(pool: pg.Pool): Store {
       return rows[0].id;
     },
 
+    async persona(agentId: string) {
+      if (!UUID.test(agentId)) return null;
+      const { rows } = await pool.query(
+        `SELECT a.id, a.client_id, a.config->>'persona_name' AS name, c.legal_name,
+                (SELECT address FROM channels WHERE agent_id = a.id AND type = 'sms' ORDER BY created_at LIMIT 1) AS phone,
+                (SELECT address FROM channels WHERE agent_id = a.id AND type = 'email' ORDER BY created_at LIMIT 1) AS email,
+                (SELECT extract(epoch FROM updated_at)::bigint::text FROM agent_assets WHERE agent_id = a.id AND kind = 'avatar') AS avatar_version
+           FROM agents a JOIN clients c ON c.id = a.client_id WHERE a.id = $1`,
+        [agentId],
+      );
+      const r = rows[0];
+      return r ? { clientId: r.client_id, agentId: r.id, name: r.name || 'Your assistant', business: r.legal_name, phone: r.phone, email: r.email, avatarVersion: r.avatar_version } : null;
+    },
+
+    async getAsset(agentId: string, kind: 'avatar') {
+      if (!UUID.test(agentId)) return null;
+      const { rows } = await pool.query(`SELECT content_type, bytes, updated_at FROM agent_assets WHERE agent_id = $1 AND kind = $2`, [agentId, kind]);
+      return rows[0] ? { contentType: rows[0].content_type, bytes: rows[0].bytes, updatedAt: rows[0].updated_at } : null;
+    },
+
+    async setAsset(clientId: string, agentId: string, kind: 'avatar', contentType: string, bytes: Buffer) {
+      await pool.query(
+        `INSERT INTO agent_assets (agent_id, client_id, kind, content_type, bytes) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (agent_id, kind) DO UPDATE SET content_type = EXCLUDED.content_type, bytes = EXCLUDED.bytes, updated_at = now()`,
+        [agentId, clientId, kind, contentType, bytes],
+      );
+    },
+
+    async claimContactCard(clientId: string, agentId: string, address: string) {
+      const { rowCount } = await pool.query(
+        `INSERT INTO contact_cards_sent (agent_id, client_id, address) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [agentId, clientId, address],
+      );
+      return rowCount === 1;
+    },
+
+    async releaseContactCard(agentId: string, address: string) {
+      await pool.query(`DELETE FROM contact_cards_sent WHERE agent_id = $1 AND address = $2`, [agentId, address]);
+    },
+
     async findChannel(type: ChannelType, address: string) {
       const { rows } = await pool.query(
         `SELECT ${CHANNEL_COLUMNS}
@@ -125,7 +166,7 @@ export function createPgStore(pool: pg.Pool): Store {
            JOIN agents a ON a.id = ch.agent_id AND a.client_id = ch.client_id
            JOIN clients c ON c.id = ch.client_id
           WHERE ch.type = $1 AND ch.address = $2
-            AND a.status = 'active' AND c.status = 'active'`,
+            AND a.status IN ('active', 'onboarding') AND c.status = 'active'`,
         [type, address],
       );
       return rows[0] ? toChannel(rows[0]) : null;

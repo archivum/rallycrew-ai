@@ -170,6 +170,18 @@ export interface StoredMessage {
   channel?: ChannelType;
 }
 
+/** What a contact card or email signature shows. */
+export interface Persona {
+  clientId: string;
+  agentId: string;
+  name: string;
+  business: string;
+  phone: string | null;
+  email: string | null;
+  /** Set when the agent has a photo: changes whenever the photo does (cache busting). */
+  avatarVersion: string | null;
+}
+
 export interface Store {
   loadAgent(clientId: string, agentId: string): Promise<AgentRecord | null>;
   /** The person behind an address within this client, with their roles. */
@@ -204,6 +216,13 @@ export interface Store {
   recentMessages(clientId: string, conversationId: string, limit: number): Promise<{ messages: StoredMessage[]; asOf: Date }>;
   ensureConversation(channel: ChannelRecord, counterpart: string): Promise<string>;
   findChannel(type: ChannelType, address: string): Promise<ChannelRecord | null>;
+  /** Public profile of an agent: name, business, addresses, photo version. */
+  persona(agentId: string): Promise<Persona | null>;
+  getAsset(agentId: string, kind: 'avatar'): Promise<{ contentType: string; bytes: Buffer; updatedAt: Date } | null>;
+  setAsset(clientId: string, agentId: string, kind: 'avatar', contentType: string, bytes: Buffer): Promise<void>;
+  /** True the first time for this agent and address: send the contact card now. */
+  claimContactCard(clientId: string, agentId: string, address: string): Promise<boolean>;
+  releaseContactCard(agentId: string, address: string): Promise<void>;
   /** Stores an inbound message. Returns null when provider_message_id was already seen (webhook retry). */
   recordInbound(msg: InboundRecord): Promise<{ conversationId: string; messageId: string } | null>;
   saveAttachments(clientId: string, messageId: string, files: NewAttachment[]): Promise<void>;

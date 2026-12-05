@@ -23,7 +23,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -215,5 +215,24 @@ test('learning: sessions, staged updates, knowledge versions, contacts, onboardi
 
   await store.setSessionStatus(s.id, 'submitted');
   assert.equal(await store.activeSession(clientId, agentId, '+14165550002'), null);
+  await pool.query(`UPDATE agents SET status = 'active' WHERE id = $1`, [agentId]);
+});
+
+test('persona: photo, profile, one contact card per number', async () => {
+  const { clientId, agentId } = channel;
+  assert.equal((await store.persona(agentId))?.avatarVersion, null);
+  assert.equal(await store.persona('not-a-uuid'), null);
+  await store.setAsset(clientId, agentId, 'avatar', 'image/jpeg', Buffer.from([0xff, 0xd8, 1]));
+  const p = (await store.persona(agentId))!;
+  assert.deepEqual([p.name, p.business, p.phone, p.email], ['Kira', 'Le Chi', '+14165550100', 'kira@agents.rallycrew.ai']);
+  assert.match(p.avatarVersion!, /^\d+$/);
+  assert.deepEqual((await store.getAsset(agentId, 'avatar'))?.bytes, Buffer.from([0xff, 0xd8, 1]));
+  assert.equal(await store.claimContactCard(clientId, agentId, TENANT), true);
+  assert.equal(await store.claimContactCard(clientId, agentId, TENANT), false);
+  await store.releaseContactCard(agentId, TENANT);
+  assert.equal(await store.claimContactCard(clientId, agentId, TENANT), true);
+  // An agent in onboarding still receives messages.
+  await pool.query(`UPDATE agents SET status = 'onboarding' WHERE id = $1`, [agentId]);
+  assert.ok(await store.findChannel('sms', '+14165550100'));
   await pool.query(`UPDATE agents SET status = 'active' WHERE id = $1`, [agentId]);
 });

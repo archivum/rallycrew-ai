@@ -79,7 +79,7 @@ try {
 
     const session = await store.createSession({ clientId, agentId: agentRow.id, address: person!, channelType: via!, questions });
     const conversationId = await store.ensureConversation(channel, person!);
-    const sendMessage = buildSendMessage(config);
+    const sendMessage = buildSendMessage(config, store);
     const result = await deliver({ store, sendMessage }, {
       channel, conversationId, to: person!, body, reason: 'onboarding_welcome', timezone: agentRow.timezone,
       quietHoursGraceMinutes: 0, subject: `Getting set up with ${persona}`,

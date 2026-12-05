@@ -2,6 +2,7 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import formbody from '@fastify/formbody';
 import { twilioRoutes, type TwilioRouteDeps } from './routes/twilio.js';
 import { emailRoutes } from './routes/email.js';
+import { personaRoutes } from './routes/persona.js';
 
 export interface ServerDeps extends TwilioRouteDeps {
   healthCheck: () => Promise<void>;
@@ -25,5 +26,6 @@ export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions =
 
   await app.register(twilioRoutes, deps);
   await app.register(emailRoutes, { ...deps, emailWebhookSecret: deps.emailWebhookSecret ?? null });
+  await app.register(personaRoutes, { store: deps.store });
   return app;
 }

@@ -16,7 +16,7 @@ export function createTwilioSender(accountSid: string, authToken: string) {
 
   return async (msg: OutboundMessage): Promise<SendResult> => {
     if (msg.channel !== 'sms') throw new Error(`Twilio adapter does not handle channel ${msg.channel} yet`);
-    const sent = await clientFor(msg.providerRef).messages.create({ from: msg.from, to: msg.to, body: msg.body });
+    const sent = await clientFor(msg.providerRef).messages.create({ from: msg.from, to: msg.to, body: msg.body, ...(msg.mediaUrls?.length ? { mediaUrl: msg.mediaUrls } : {}) });
     return { providerMessageId: sent.sid };
   };
 }

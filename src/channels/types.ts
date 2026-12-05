@@ -12,7 +12,9 @@ export interface OutboundMessage {
   /** Testing aid: "[Kira → guest]" prefix, added at send time when DEBUG_LABELS=true. Never stored. */
   debugLabel?: string;
   /** Email only: subject and threading headers. */
-  email?: { subject: string; inReplyTo?: string; references?: string[]; fromName?: string };
+  email?: { subject: string; inReplyTo?: string; references?: string[]; fromName?: string; html?: string };
+  /** MMS media (e.g. a contact card), fetched by the provider. */
+  mediaUrls?: string[];
 }
 
 export interface SendResult {

@@ -4,16 +4,20 @@ import type { Config } from './config.js';
 import { createSendMessage, withDebugLabels, type SendMessage } from './channels/index.js';
 import { createTwilioSender } from './channels/twilio.js';
 import { createCloudflareEmailSender } from './channels/cloudflare-email.js';
+import { withPersona } from './channels/persona.js';
+import type { Store } from './store/types.js';
 
-export function buildSendMessage(config: Config, env: NodeJS.ProcessEnv = process.env): SendMessage {
+/** Labels go on first (outermost), so the photo signature wraps the labelled text. */
+export function buildSendMessage(config: Config, store: Store, env: NodeJS.ProcessEnv = process.env): SendMessage {
   const only = (env.DEBUG_LABELS_FOR ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+  const adapters = createSendMessage({
+    sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken),
+    ...(config.cloudflareAccountId && config.cloudflareEmailToken
+      ? { email: createCloudflareEmailSender(config.cloudflareAccountId, config.cloudflareEmailToken) }
+      : {}),
+  });
   return withDebugLabels(
-    createSendMessage({
-      sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken),
-      ...(config.cloudflareAccountId && config.cloudflareEmailToken
-        ? { email: createCloudflareEmailSender(config.cloudflareAccountId, config.cloudflareEmailToken) }
-        : {}),
-    }),
+    withPersona(adapters, { store, baseUrl: config.publicBaseUrl.replace(/\/$/, '') }),
     env.DEBUG_LABELS === 'true',
     only,
   );

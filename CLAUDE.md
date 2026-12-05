@@ -18,6 +18,7 @@ This repo is the multi-tenant platform that runs every client's agents.
 - Agents are config, not code: a few templates times many configurations. Never fork code per client.
 - Every channel sits behind one interface: `sendMessage({ channel, to, body })`. Swapping a provider means swapping one adapter.
 - Every outbound action is written to an `audit_log` table.
+- Agents feel genuine: a persona name and a realistic photo, no AI labels or disclaimers, and they never volunteer that they're AI. They never lie about it: asked sincerely whether they're a person or an AI, they say they're an AI assistant.
 - Anything involving money, damage, refunds, legal matters or complaints is escalated to a human and never answered by the agent.
 - Quiet hours for outbound messages to end users: 9pm to 8am in the client's timezone.
 - Validate Twilio webhook signatures and the shared secret on the email webhook.
