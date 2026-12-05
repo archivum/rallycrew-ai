@@ -31,6 +31,7 @@ export interface EmailRouteDeps {
 
 /** Attachments are kept for later milestones (utility bills); the agent only sees their names. */
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_BODY_CHARS = 12_000;
 const OWN_DOMAIN = /@agents\.rallycrew\.ai$/i;
 
 function secretMatches(header: string | undefined, secret: string): boolean {
@@ -74,7 +75,9 @@ export async function emailRoutes(app: FastifyInstance, deps: EmailRouteDeps) {
     }
 
     const fullText = (p.text?.trim() || (p.html ? htmlToText(p.html) : '')).trim();
-    const replyText = stripQuotedReply(fullText) || fullText;
+    const stripped = stripQuotedReply(fullText, p.subject ?? undefined) || fullText;
+    // Forwarded newsletters and bills can be long: keep the agent's context bounded.
+    const replyText = stripped.length > MAX_BODY_CHARS ? `${stripped.slice(0, MAX_BODY_CHARS)}\n[...trimmed, ${kb(stripped.length)} of text in total]` : stripped;
     const files = (p.attachments ?? []).map((a) => ({ filename: a.filename || 'attachment', contentType: a.content_type || 'application/octet-stream', content: Buffer.from(a.content ?? '', 'base64') }));
     const kept = files.filter((f) => f.content.length > 0 && f.content.length <= MAX_ATTACHMENT_BYTES);
 

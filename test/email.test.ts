@@ -229,3 +229,18 @@ test('the owner emailing from a second address is still the owner', async () => 
   const system = (w.calls[0] as { system: { text: string }[] }).system.map((b) => b.text).join('\n');
   assert.match(system, /This is the owner of Le Chi/);
 });
+
+test('forwarded mail keeps the forwarded part (Gmail marker, Apple marker, Outlook FW:)', () => {
+  const gmail = 'Can you handle this one?\n\n---------- Forwarded message ---------\nFrom: Enbridge Gas <noreply@enbridge.com>\nDate: Thu, Nov 26, 2026 at 9:12 AM\nSubject: Your Payment is Due\nTo: <mike@example.com>\n\nAmount due: $84.12\nDue date: Dec 15, 2026\n\n> not a quote, part of the bill';
+  const out = stripQuotedReply(gmail, 'Fwd: Enbridge - Your Payment is Due');
+  assert.match(out, /^Can you handle this one\?/);
+  assert.match(out, /From: Enbridge Gas/);
+  assert.match(out, /Amount due: \$84\.12\nDue date: Dec 15, 2026/);
+  assert.match(out, /> not a quote/);
+
+  assert.match(stripQuotedReply('Begin forwarded message:\n\nFrom: Alectra\nDate: today\n\nYour bill is $61.40', 'Fwd: bill'), /\$61\.40/);
+  assert.match(stripQuotedReply('From: Reliance\nSent: Monday\nSubject: eBill\n\nTotal $40.00', 'FW: eBill'), /Total \$40\.00/);
+  // Plain replies are still trimmed.
+  assert.equal(stripQuotedReply('Sounds good\n\nOn Thu, Kira wrote:\n> old', 'Re: hi'), 'Sounds good');
+  assert.equal(stripQuotedReply('Sounds good\n\nFrom: Kira\nSent: Monday\nold stuff', 'RE: hi'), 'Sounds good');
+});
