@@ -70,7 +70,9 @@ export async function emailRoutes(app: FastifyInstance, deps: EmailRouteDeps) {
     // Never answer robots or ourselves: that's how mail loops start.
     if (p.auto_submitted || OWN_DOMAIN.test(from) || /^(mailer-daemon|postmaster|no-?reply)@/i.test(from)) {
       log.info({ from, subject: p.subject }, 'ignored automatic email');
-      await deps.store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'email_ignored', detail: { from, subject: p.subject ?? null, why: 'automatic' } });
+      // Keep the text: account sign-ups (Google, Gravatar) send verification codes and links here.
+      const text = (p.text?.trim() || (p.html ? htmlToText(p.html) : '')).slice(0, 4000);
+      await deps.store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'email_ignored', detail: { from, subject: p.subject ?? null, why: 'automatic', text } });
       return { ok: true, ignored: true };
     }
 

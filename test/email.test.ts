@@ -71,6 +71,10 @@ test('email webhook: auto-replies and our own addresses are ignored (no mail loo
   await post({ ...base, message_id: '<3@x>', from: 'MAILER-DAEMON@example.com' });
   assert.equal(jobs.length, 0);
   assert.equal(audits.filter((a) => a.action === 'email_ignored').length, 3);
+  // The text is kept (verification codes from sign-ups), but nothing reaches the agent.
+  await post({ ...base, message_id: '<4@x>', from: 'noreply@google.com', subject: 'Verify your email', text: 'Your code is 482913' });
+  assert.equal(jobs.length, 0);
+  assert.match(String(audits.at(-1)!.detail.text), /482913/);
 });
 
 test('email webhook: attachments are saved and named for the agent', async () => {
