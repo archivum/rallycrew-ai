@@ -33,14 +33,14 @@ export const ic = (name: string) => `<svg class="ic" viewBox="0 0 24 24" fill="n
 
 // ---------- styles ----------
 const CSS = `
-@font-face{font-family:"Display Serif";src:url(/console/fonts/serif.woff2) format("woff2");font-weight:400;font-style:normal;font-display:swap}
-@font-face{font-family:"Display Serif";src:url(/console/fonts/serif-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Display Serif";src:url(/console/fonts/serif.woff2) format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+@font-face{font-family:"Display Serif";src:url(/console/fonts/serif-italic.woff2) format("woff2");font-weight:200 800;font-style:italic;font-display:swap}
 :root{--bg:#fbfcfd;--surface:#fff;--sunk:#f4f5f9;--line:#e6e6ee;--line2:#f0f0f5;--ink:#10101a;--ink2:#363644;--mute:#70707d;--faint:#9d9da8;
 --accent:#5266eb;--accent-hover:#4354c8;--accent-soft:#f1f1fd;--me:#5266eb;--warn:#9a6a1f;--warn-soft:#fbf6ea;--bad:#b23a3a;--bad-soft:#fcf1f1;--ok:#3f7a3a;--ok-soft:#f0f6ef;--violet:#6b5fa8;--violet-soft:#f3f2fa;
 --serif:"Display Serif",Georgia,"Times New Roman",serif;--side:240px;--list:380px;--r:12px;--sh:0 1px 2px rgba(16,16,26,.04)}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;letter-spacing:.005em;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
-.serif,h1,.who h2,.thread h3,.auth h1{font-family:var(--serif);font-weight:400;letter-spacing:0}
+.serif,h1,.who h2,.thread h3,.auth h1{font-family:var(--serif);font-weight:400;letter-spacing:-.015em;font-optical-sizing:auto}
 a{color:var(--accent);text-decoration:none}button{font:inherit;cursor:pointer}
 .ic{width:16px;height:16px;flex:none;vertical-align:-3px}
 .shell{display:flex;height:100vh;height:100dvh}
