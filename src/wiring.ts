@@ -1,7 +1,7 @@
 // Outbound wiring shared by the server and admin scripts, so a message sent from
 // `npm run onboard` goes out exactly as one sent by the server would.
 import type { Config } from './config.js';
-import { createSendMessage, withDebugLabels, type SendMessage } from './channels/index.js';
+import { createSendMessage, withDebugLabels, withOversightCopy, type SendMessage } from './channels/index.js';
 import { createTwilioSender } from './channels/twilio.js';
 import { createCloudflareEmailSender } from './channels/cloudflare-email.js';
 import { withPersona } from './channels/persona.js';
@@ -17,7 +17,7 @@ export function buildSendMessage(config: Config, store: Store, env: NodeJS.Proce
       : {}),
   });
   return withDebugLabels(
-    withPersona(adapters, { store, baseUrl: config.publicBaseUrl.replace(/\/$/, '') }),
+    withPersona(withOversightCopy(adapters, (env.EMAIL_OVERSIGHT_BCC ?? '').split(',')), { store, baseUrl: config.publicBaseUrl.replace(/\/$/, '') }),
     env.DEBUG_LABELS === 'true',
     only,
   );

@@ -26,6 +26,7 @@ export function createCloudflareEmailSender(accountId: string, apiToken: string,
       subject: msg.email?.subject ?? '(no subject)',
       text: msg.body,
       ...(msg.email?.html ? { html: msg.email.html } : {}),
+      ...(msg.email?.bcc?.length ? { bcc: msg.email.bcc } : {}),
       ...(Object.keys(headers).length ? { headers } : {}),
     };
     const res = await fetchImpl(url, {

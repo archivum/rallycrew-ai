@@ -88,3 +88,13 @@ test('public routes serve the photo and the contact card', async () => {
   assert.match(vcf.body, /FN:Kira/);
   assert.equal((await app.inject({ method: 'GET', url: '/p/nope/avatar.jpg' })).statusCode, 404);
 });
+
+test('oversight copy: every agent email is BCC\'d, never to the recipient themselves, never on texts', async () => {
+  const { withOversightCopy } = await import('../src/channels/index.js');
+  const got: OutboundMessage[] = [];
+  const send = withOversightCopy(async (m) => { got.push(m); return { providerMessageId: 'x' }; }, [' Hello@RallyCrew.ai ', '']);
+  await send(email('Hi\n\nKira'));
+  await send({ ...email('Hi'), to: 'hello@rallycrew.ai' });
+  await send(sms(TENANT));
+  assert.deepEqual(got.map((m) => m.email?.bcc), [['hello@rallycrew.ai'], undefined, undefined]);
+});
