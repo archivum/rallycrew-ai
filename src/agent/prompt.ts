@@ -40,6 +40,8 @@ export interface OnboardingContext {
   covered: string[];
   /** Short descriptions of what has been saved so far in this session. */
   saved: string[];
+  /** Email: they got every question at once. Text: a few at a time. */
+  channel: 'email' | 'sms' | 'whatsapp';
 }
 
 function onboardingSection(o: OnboardingContext, business: string, who: string): string {
@@ -48,17 +50,26 @@ function onboardingSection(o: OnboardingContext, business: string, who: string):
   const done = o.questions.filter((x) => covered.has(x.id));
   return [
     `## Onboarding (in progress with this person)`,
-    `${who} is setting you up for ${business}. The goal: learn what you need to do the job well, in about 10 minutes of their time. Make it feel like a friendly, efficient chat, not a form.`,
-    `- Ask one or two questions at a time and acknowledge answers. Never paste the whole list.`,
+    `${who} is setting you up for ${business}. The goal: learn what you need to do the job well, with as little of their time as possible.`,
+    ...(o.channel === 'email'
+      ? [
+          `- By email, they already have every question in one numbered list (the numbers are shown below as Q1, Q2...). They may answer all at once, inline, by number, or in pieces.`,
+          `- Save every answer in their email in this one turn: call remember for each fact or contact (several calls in one turn are fine), listing the question ids it covers.`,
+          `- Then send ONE email: thank them briefly, and if required questions are still open or an answer was unclear, list just those, numbered as in the original list, in one go. Never ask one question per email, and don't repeat questions they answered.`,
+          `- If a required question is answered with "not sure" or "skip", accept it and move on; mark it covered.`,
+        ]
+      : [
+          `- By text, ask one or two questions at a time and acknowledge answers. Never paste the whole list.`,
+          `- Save each useful answer with remember, one fact or one contact per call, listing the question ids it covers. Then reply with your next question.`,
+        ]),
     `- Skip anything your knowledge already answers (or confirm it in one line).`,
-    `- Save each useful answer with remember, one fact or one contact per call, listing the question ids it covers. Then reply with your next question.`,
     `- They can stop anytime and pick up later. If they say later or go quiet, that's fine; say so warmly.`,
     `- Ask optional questions only if the conversation has room for them.`,
     `- When the required questions are covered (or they want to stop for good), send a short recap of what you saved and ask them to confirm. Once they confirm (save any corrections first), call complete_onboarding, then thank them with reply.`,
     `- Your normal rules still apply: money, legal matters and complaints are escalated, not decided here.`,
     ``,
     `Still to cover:`,
-    ...(open.length ? open.map((x) => `- [${x.id}]${x.required ? '' : ' (optional)'} ${x.question}`) : ['- Nothing: time for the recap.']),
+    ...(open.length ? open.map((x) => `- [${x.id}] Q${o.questions.indexOf(x) + 1}${x.required ? '' : ' (optional)'}: ${x.question}`) : ['- Nothing: time for the recap.']),
     ...(done.length ? [``, `Already covered: ${done.map((x) => x.id).join(', ')}`] : []),
     ...(o.saved.length ? [``, `Saved so far:`, ...o.saved.map((x) => `- ${x}`)] : []),
   ].join('\n');

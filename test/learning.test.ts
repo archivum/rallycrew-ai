@@ -171,3 +171,21 @@ test('debug labels only reach listed addresses', async () => {
   await send({ channel: 'email', to: 'jan@thearchivum.com', body: 'hi', debugLabel: 'Kira → owner' } as OutboundMessage);
   assert.deepEqual(got.map((m) => m.body), ['[Kira → owner] hi', 'hi', '[Kira → owner] hi']);
 });
+
+test('email onboarding: the questionnaire is one numbered list, and Kira is told to follow up in one email', async () => {
+  const { questionnaireText } = await import('../src/onboarding/questions.js');
+  const qs = buildQuestionList('property_manager', parseClientQuestions('- Who mows the lawn?'));
+  const text = questionnaireText(qs);
+  assert.match(text, /^THE BASICS\n1\. /);
+  assert.match(text, /YOUR PROPERTIES\n8\. /);
+  assert.match(text, new RegExp(`SPECIFIC TO YOU\\n${qs.length}\\. Who mows the lawn\\?$`));
+  assert.match(text, /account number/);
+
+  const w = world({ responses: [msg([fact('hours', 'Le Chi is 24/7.', ['core.hours']), reply('Thanks! Still need 3 and 8.')])] });
+  await w.store.createSession({ clientId: channel.clientId, agentId: channel.agentId, address: MIKE, channelType: 'email', questions: qs });
+  await w.text(MIKE, '2. we are 24/7');
+  const system = JSON.stringify(w.calls[0].system);
+  assert.match(system, /Then send ONE email/);
+  assert.match(system, /\[core\.escalation\] Q3:/);
+  assert.doesNotMatch(system, /Ask one or two questions at a time/);
+});

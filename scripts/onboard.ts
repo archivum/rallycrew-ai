@@ -15,7 +15,7 @@ import { deliver } from '../src/delivery.js';
 import { parseAgentConfig } from '../src/agent/config.js';
 import { displayName } from '../src/approvals/service.js';
 import { describeUpdate } from '../src/learning/updates.js';
-import { buildQuestionList, CORE_QUESTIONS, parseClientQuestions, TEMPLATE_QUESTIONS } from '../src/onboarding/questions.js';
+import { buildQuestionList, CORE_QUESTIONS, parseClientQuestions, questionnaireText, TEMPLATE_QUESTIONS } from '../src/onboarding/questions.js';
 import type { ChannelType } from '../src/channels/types.js';
 
 const argv = process.argv.slice(2);
@@ -72,10 +72,16 @@ try {
     const name = displayName(who.name, person!);
     const first = name.startsWith('+') || name.includes('@') ? '' : ` ${name.split(' ')[0]}`;
     const intro = `it's ${persona}, the new assistant for ${agentRow.legal_name}. I'll be answering tenant and guest messages, and I'll check with you before anything important.`;
-    const ask = `To get set up I have a few quick questions. It takes about 10 minutes, and you can stop and pick up anytime. Reply whenever you're ready.`;
     const body = via === 'email'
-      ? `Hi${first},\n\nThis is ${intro.replace(/^it's /, '')}\n\n${ask}\n\n${persona}\n${agentRow.legal_name}`
-      : `Hi${first}, ${intro} ${ask}`;
+      ? [
+          `Hi${first},`,
+          `This is ${intro.replace(/^it's /, '')}`,
+          `To get set up, I have a few questions, all below so you can answer in one go. Just hit reply and answer under each one, or by number. Short answers are fine, skip anything that doesn't apply, and if you'd rather do it in pieces, that works too.`,
+          questionnaireText(questions),
+          `Thanks! I'll send a quick summary of everything for you to confirm.`,
+          `${persona}\n${agentRow.legal_name}`,
+        ].join('\n\n')
+      : `Hi${first}, ${intro} To get set up I have a few quick questions. It takes about 10 minutes, and you can stop and pick up anytime. Reply whenever you're ready.`;
 
     const session = await store.createSession({ clientId, agentId: agentRow.id, address: person!, channelType: via!, questions });
     const conversationId = await store.ensureConversation(channel, person!);
