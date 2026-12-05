@@ -218,3 +218,14 @@ test('unknown senders never see anyone else\'s history', async () => {
   const second = w.calls[1] as { messages: { content: string }[] };
   assert.deepEqual(second.messages.map((m) => m.content), ['hi']);
 });
+
+test('the owner emailing from a second address is still the owner', async () => {
+  const w = emailWorld([msg([toolUse('reply', { text: 'Hi Jan' })])]);
+  const jan = w.store.people.find((p) => p.id === 'p-owner')!;
+  jan.email = 'jan@personal.example';
+  jan.otherEmails = ['jan@work.example'];
+  const r = (await w.store.recordInbound({ channel: emailChannel, from: 'jan@work.example', body: 'how are bookings?', providerMessageId: '<o1@x>', metadata: { message_id: '<o1@x>' } }))!;
+  await handleInbound(w.deps, { channel: emailChannel, conversationId: r.conversationId, from: 'jan@work.example', body: 'how are bookings?', messageSid: '<o1@x>' }, log);
+  const system = (w.calls[0] as { system: { text: string }[] }).system.map((b) => b.text).join('\n');
+  assert.match(system, /This is the owner of Le Chi/);
+});

@@ -6,7 +6,11 @@ import type {
 } from './types.js';
 import type { ChannelType } from '../channels/types.js';
 
-export interface MemoryPerson { id: string; name: string; phone: string | null; email?: string | null; roles: string[] }
+export interface MemoryPerson { id: string; name: string; phone: string | null; email?: string | null; otherEmails?: string[]; roles: string[] }
+
+/** Same matching as Postgres: phone, main email or any other email, emails case-insensitive. */
+const isPerson = (p: MemoryPerson, address: string) =>
+  p.phone === address || p.email?.toLowerCase() === address.toLowerCase() || (p.otherEmails ?? []).some((e) => e.toLowerCase() === address.toLowerCase());
 export interface MemoryAgent extends AgentRecord { id: string; clientId: string }
 
 interface Msg extends StoredMessage { id: string; conversationId: string; t: number; providerMessageId: string | null; metadata: Record<string, unknown> }
@@ -88,9 +92,9 @@ export class MemoryStore implements Store {
     const asOf = new Date(this.tick());
     const me = this.conversations.find((c) => c.id === conversationId);
     const agentOf = (c: Conv) => this.channels.find((ch) => ch.id === c.channelId);
-    const person = me && this.people.find((p) => p.clientId === clientId && (p.phone === me.counterpart || p.email?.toLowerCase() === me.counterpart.toLowerCase()));
+    const person = me && this.people.find((p) => p.clientId === clientId && isPerson(p, me.counterpart));
     const convs = this.conversations.filter((c) => c.id === conversationId || (person && me && agentOf(c)?.agentId === agentOf(me)?.agentId
-      && (c.counterpart === person.phone || c.counterpart.toLowerCase() === person.email?.toLowerCase())));
+      && isPerson(person, c.counterpart)));
     const messages = this.messages.filter((m) => convs.some((c) => c.id === m.conversationId)).sort((a, b) => a.t - b.t)
       .map((m) => ({ direction: m.direction, body: m.body, channel: agentOf(convs.find((c) => c.id === m.conversationId)!)?.type }));
     return { messages: messages.slice(-limit), asOf };
@@ -102,7 +106,7 @@ export class MemoryStore implements Store {
     return a ? { clientName: a.clientName, timezone: a.timezone, template: a.template, config: a.config, knowledge: a.knowledge } : null;
   }
   async findSender(clientId: string, address: string) {
-    const p = this.people.find((x) => x.clientId === clientId && (x.phone === address || x.email?.toLowerCase() === address.toLowerCase()));
+    const p = this.people.find((x) => x.clientId === clientId && isPerson(x, address));
     return p ? { name: p.name, roles: [...p.roles].sort() } : null;
   }
   async listPeople(clientId: string, roles: string[]) {

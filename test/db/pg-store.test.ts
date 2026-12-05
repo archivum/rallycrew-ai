@@ -23,7 +23,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -170,4 +170,15 @@ test('history spans a known person\'s channels; strangers stay separate', async 
   const s = (await store.recordInbound({ channel: email, from: 'stranger@example.com', body: 'who dis', providerMessageId: '<h3@x>' }))!;
   assert.deepEqual((await store.recentMessages(channel.clientId, s.conversationId, 50)).messages.map((m) => m.body), ['who dis']);
   assert.ok(e.conversationId !== t.conversationId);
+});
+
+test('a person is recognised by any of their emails, and history joins across them', async () => {
+  const email = (await store.findChannel('email', 'kira@agents.rallycrew.ai'))!;
+  await pool.query(`UPDATE people SET email = 'jan@personal.example', other_emails = '{jan@work.example}' WHERE phone = $1`, [OWNER]);
+  assert.deepEqual(await store.findSender(channel.clientId, 'JAN@work.example'), { name: 'Jan', roles: ['approver', 'owner'] });
+  assert.deepEqual(await store.findSender(channel.clientId, 'jan@personal.example'), { name: 'Jan', roles: ['approver', 'owner'] });
+  await store.recordInbound({ channel, from: OWNER, body: 'texted from phone', providerMessageId: 'j1' });
+  const w = (await store.recordInbound({ channel: email, from: 'jan@work.example', body: 'emailed from work', providerMessageId: '<j2@x>' }))!;
+  const bodies = (await store.recentMessages(channel.clientId, w.conversationId, 50)).messages.map((m) => m.body);
+  assert.ok(bodies.includes('texted from phone') && bodies.includes('emailed from work'));
 });

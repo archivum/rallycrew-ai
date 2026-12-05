@@ -2,6 +2,8 @@
 //   npm run people -- list <client>
 //   npm run people -- add <client> "<name>" <+E164 phone> <role> [role...]
 //   npm run people -- remove-role <client> <+E164 phone> <role>
+//   npm run people -- add-email <client> <+E164 phone> <email> [more emails...]
+//     (the first becomes their main email if they have none; all are recognised as them)
 // Roles: owner, approver, staff, tenant, guest, worker, customer.
 // Example, switching Le Chi's approver from Jan to Mike:
 //   npm run people -- add lechi "Mike" +14165551234 approver
@@ -49,18 +51,37 @@ try {
     if (res.rowCount === 0) fail(`${phone} does not have role ${role} for ${slug}.`);
     await db.query(`INSERT INTO audit_log (client_id, action, detail) VALUES ($1, 'people_remove_role', $2)`, [client.id, { phone, role }]);
     console.log(`Removed ${role} from ${phone} for ${slug}.`);
+  } else if (cmd === 'add-email') {
+    const [phone, ...emails] = rest;
+    if (!phone || emails.length === 0) fail('Usage: add-email <client> <+E164 phone> <email> [more emails...]');
+    const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    for (const e of emails) if (!EMAIL.test(e)) fail(`Not an email address: ${e}`);
+    const lower = emails.map((e) => e.toLowerCase());
+    const person = (await db.query<{ id: string; email: string | null }>(
+      `SELECT p.id, p.email FROM people p JOIN client_people cp ON cp.person_id = p.id WHERE cp.client_id = $1 AND p.phone = $2 LIMIT 1`,
+      [client.id, phone],
+    )).rows[0] ?? fail(`No one with phone ${phone} in ${slug}`);
+    const main = person.email ?? lower[0];
+    const others = lower.filter((e) => e !== main.toLowerCase());
+    await db.query(
+      `UPDATE people SET email = $2, other_emails = ARRAY(SELECT DISTINCT unnest(other_emails || $3::text[])) WHERE id = $1`,
+      [person.id, main, others],
+    );
+    await db.query(`INSERT INTO audit_log (client_id, action, detail) VALUES ($1, 'people_add_email', $2)`, [client.id, { phone, emails: lower }]);
+    console.log(`Added ${lower.join(', ')} to ${phone} for ${slug}.`);
   } else if (cmd !== 'list') {
     fail(`Unknown command ${cmd}`);
   }
 
   const { rows } = await db.query(
-    `SELECT p.name, p.phone, string_agg(cp.role, ', ' ORDER BY cp.role) AS roles
+    `SELECT p.name, p.phone, array_to_string(array_remove(p.other_emails || ARRAY[p.email], NULL), ', ') AS emails,
+            string_agg(cp.role, ', ' ORDER BY cp.role) AS roles
        FROM client_people cp JOIN people p ON p.id = cp.person_id
       WHERE cp.client_id = $1 GROUP BY p.id ORDER BY p.name`,
     [client.id],
   );
   console.log(`\nPeople for ${slug}:`);
-  for (const r of rows) console.log(`  ${r.name.padEnd(24)} ${String(r.phone ?? '').padEnd(14)} ${r.roles}`);
+  for (const r of rows) console.log(`  ${r.name.padEnd(24)} ${String(r.phone ?? '').padEnd(14)} ${r.roles}${r.emails ? `  [${r.emails}]` : ''}`);
 } finally {
   await db.end();
 }

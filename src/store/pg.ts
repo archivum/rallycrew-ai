@@ -51,7 +51,7 @@ export function createPgStore(pool: pg.Pool): Store {
       const { rows } = await pool.query<{ name: string; roles: string[] }>(
         `SELECT p.name, array_agg(cp.role ORDER BY cp.role) AS roles
            FROM people p JOIN client_people cp ON cp.person_id = p.id
-          WHERE cp.client_id = $1 AND (p.phone = $2 OR lower(p.email) = lower($2))
+          WHERE cp.client_id = $1 AND (p.phone = $2 OR lower(p.email) = lower($2) OR lower($2) = ANY(p.other_emails))
           GROUP BY p.id, p.name LIMIT 1`,
         [clientId, address],
       );
@@ -76,14 +76,14 @@ export function createPgStore(pool: pg.Pool): Store {
         `WITH me AS (
            SELECT agent_id, counterpart FROM conversations WHERE client_id = $1 AND id = $2
          ), person AS (
-           SELECT p.phone, lower(p.email) AS email FROM people p
+           SELECT p.phone, array_append(p.other_emails, lower(p.email)) AS emails FROM people p
              JOIN client_people cp ON cp.person_id = p.id, me
-            WHERE cp.client_id = $1 AND (p.phone = me.counterpart OR lower(p.email) = lower(me.counterpart))
+            WHERE cp.client_id = $1 AND (p.phone = me.counterpart OR lower(p.email) = lower(me.counterpart) OR lower(me.counterpart) = ANY(p.other_emails))
             LIMIT 1
          ), convs AS (
            SELECT c.id, ch.type FROM conversations c JOIN channels ch ON ch.id = c.channel_id, me
             WHERE c.client_id = $1 AND c.agent_id = me.agent_id
-              AND (c.id = $2 OR EXISTS (SELECT 1 FROM person WHERE c.counterpart = person.phone OR lower(c.counterpart) = person.email))
+              AND (c.id = $2 OR EXISTS (SELECT 1 FROM person WHERE c.counterpart = person.phone OR lower(c.counterpart) = ANY(person.emails)))
          )
          SELECT clock_timestamp() AS as_of,
                 COALESCE((SELECT json_agg(json_build_object('direction', direction, 'body', body, 'channel', type) ORDER BY created_at, id)
@@ -101,7 +101,7 @@ export function createPgStore(pool: pg.Pool): Store {
         `INSERT INTO conversations (client_id, agent_id, channel_id, counterpart, person_id)
          VALUES ($1, $2, $3, $4,
                  (SELECT p.id FROM people p JOIN client_people cp ON cp.person_id = p.id
-                   WHERE cp.client_id = $1 AND (p.phone = $4 OR lower(p.email) = lower($4)) LIMIT 1))
+                   WHERE cp.client_id = $1 AND (p.phone = $4 OR lower(p.email) = lower($4) OR lower($4) = ANY(p.other_emails)) LIMIT 1))
          ON CONFLICT (channel_id, counterpart) DO UPDATE SET counterpart = EXCLUDED.counterpart
          RETURNING id`,
         [channel.clientId, channel.agentId, channel.id, counterpart],
@@ -305,7 +305,7 @@ export function createPgStore(pool: pg.Pool): Store {
           `INSERT INTO conversations (client_id, agent_id, channel_id, counterpart, person_id)
            VALUES ($1, $2, $3, $4,
                    (SELECT p.id FROM people p JOIN client_people cp ON cp.person_id = p.id
-                     WHERE cp.client_id = $1 AND (p.phone = $4 OR lower(p.email) = lower($4)) LIMIT 1))
+                     WHERE cp.client_id = $1 AND (p.phone = $4 OR lower(p.email) = lower($4) OR lower($4) = ANY(p.other_emails)) LIMIT 1))
            ON CONFLICT (channel_id, counterpart) DO UPDATE SET last_message_at = now()
            RETURNING id`,
           [channel.clientId, channel.agentId, channel.id, from],
