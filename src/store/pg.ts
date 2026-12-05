@@ -413,7 +413,14 @@ export function createPgStore(pool: pg.Pool): Store {
 
     async activeSession(clientId, agentId, address) {
       const { rows } = await pool.query(
-        `SELECT * FROM onboarding_sessions WHERE client_id = $1 AND agent_id = $2 AND lower(address) = lower($3) AND status = 'active'`,
+        // The session belongs to the person: they can answer by email or text from any of their addresses.
+        `SELECT s.* FROM onboarding_sessions s
+          WHERE s.client_id = $1 AND s.agent_id = $2 AND s.status = 'active'
+            AND (lower(s.address) = lower($3) OR EXISTS (
+              SELECT 1 FROM people p JOIN client_people cp ON cp.person_id = p.id AND cp.client_id = $1
+               WHERE (p.phone = $3 OR lower(p.email) = lower($3) OR lower($3) = ANY(p.other_emails))
+                 AND (p.phone = s.address OR lower(p.email) = lower(s.address) OR lower(s.address) = ANY(p.other_emails))))
+          ORDER BY s.started_at DESC LIMIT 1`,
         [clientId, agentId, address],
       );
       return rows[0] ? toSession(rows[0]) : null;

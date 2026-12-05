@@ -26,6 +26,7 @@ const flag = (name: string) => {
   argv.splice(i, 2);
   return v;
 };
+const prettyPhone = (e164: string) => (/^\+1\d{10}$/.test(e164) ? `(${e164.slice(2, 5)}) ${e164.slice(5, 8)}-${e164.slice(8)}` : e164);
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 
 const person = flag('person');
@@ -69,7 +70,8 @@ try {
 
     const clientQuestions = questionsFile ? parseClientQuestions(readFileSync(questionsFile, 'utf8')) : [];
     const emailCh = await store.findAgentChannel(clientId, agentRow.id, 'email');
-    const questions = buildQuestionList(agentRow.template, clientQuestions, { email: emailCh?.address });
+    const smsCh = await store.findAgentChannel(clientId, agentRow.id, 'sms');
+    const questions = buildQuestionList(agentRow.template, clientQuestions, { email: emailCh?.address, phone: smsCh?.address });
     const name = displayName(who.name, person!);
     const first = name.startsWith('+') || name.includes('@') ? '' : ` ${name.split(' ')[0]}`;
     const quiet = `I'll only message you between 8am and 9pm unless it's an emergency.`;
@@ -78,6 +80,7 @@ try {
           `Hi${first},`,
           `I'm ${persona}, and I'll be working with you as your assistant: answering tenant and guest messages around the clock, and checking with you before anything important. ${quiet}`,
           `To get set up, a few questions below. Just hit reply and answer under each one, or by number. Short answers are fine, and skip anything that doesn't apply.`,
+          ...(smsCh ? [`Some of this is quicker from your phone: text me at ${prettyPhone(smsCh.address)} and share contacts straight from your contacts app. Bills and documents are easiest forwarded here by email. Either way works, and I'll put it all together.`] : []),
           questionnaireText(questions),
           ...(emailCh ? [`One habit that helps: CC me (${emailCh.address}) on your emails with tenants, guests and contractors. I'll read along so I'm always up to date, and I won't jump into those threads.`] : []),
           `Thanks! Once you've replied, I'll send a quick summary for you to confirm.`,

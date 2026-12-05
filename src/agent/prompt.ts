@@ -42,6 +42,8 @@ export interface OnboardingContext {
   saved: string[];
   /** Email: they got every question at once. Text: a few at a time. */
   channel: 'email' | 'sms' | 'whatsapp';
+  /** Where the onboarding started: an email start means they have the full list. */
+  startedBy?: 'email' | 'sms' | 'whatsapp';
 }
 
 function onboardingSection(o: OnboardingContext, business: string, who: string): string {
@@ -57,6 +59,10 @@ function onboardingSection(o: OnboardingContext, business: string, who: string):
           `- Save every answer in their email in this one turn: call remember for each fact or contact (several calls in one turn are fine), listing the question ids it covers.`,
           `- Then send ONE email: thank them briefly, and if required questions are still open or an answer was unclear, list just those, numbered as in the original list, in one go. Never ask one question per email, and don't repeat questions they answered.`,
           `- If a required question is answered with "not sure" or "skip", accept it and move on; mark it covered.`,
+        ]
+      : o.startedBy === 'email'
+      ? [
+          `- They have the full question list by email, and are now texting you. Save whatever they sent (shared contacts arrive as [Shared contact: ...]; one remember call per contact), then reply with a short text: thank them, say what you saved, and at most mention one open question. Never paste the list by text.`,
         ]
       : [
           `- By text, ask one or two questions at a time and acknowledge answers. Never paste the whole list.`,

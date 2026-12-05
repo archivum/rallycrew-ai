@@ -185,7 +185,34 @@ test('email onboarding: the questionnaire is one numbered list, and Kira is told
   await w.store.createSession({ clientId: channel.clientId, agentId: channel.agentId, address: MIKE, channelType: 'email', questions: qs });
   await w.text(MIKE, '1. 144 Bold St, two units');
   const system = JSON.stringify(w.calls[0].system);
-  assert.match(system, /Then send ONE email/);
+  assert.match(system, /They have the full question list by email, and are now texting you/);
   assert.match(system, /\[pm\.tenants\] Q2:/);
   assert.doesNotMatch(system, /Ask one or two questions at a time/);
+});
+
+test('an email onboarding continues by text: contacts shared from the phone are saved to the same session', async () => {
+  const w = world({ responses: [msg([contact('Dave Plumber', 'worker', '+19055550199', ['pm.contacts']), reply('Got Dave, thanks!')])] });
+  w.store.people.find((p) => p.phone === MIKE)!.email = 'mike@example.com';
+  const qs = buildQuestionList('property_manager', [], { email: 'kira@agents.rallycrew.ai', phone: channel.address });
+  await w.store.createSession({ clientId: channel.clientId, agentId: channel.agentId, address: 'mike@example.com', channelType: 'email', questions: qs });
+  await w.text(MIKE, '[Shared contact: Dave Plumber, +1 (905) 555-0199]');
+  assert.equal(w.store.updates[0].status, 'staged', 'part of the onboarding batch, not a separate approval');
+  assert.deepEqual(w.store.sessions[0].covered, ['pm.contacts']);
+  assert.equal(w.store.approvals.length, 0);
+  const system = JSON.stringify(w.calls[0].system);
+  assert.match(system, /They have the full question list by email, and are now texting you/);
+  assert.match(system, /easiest by text|Shared contact/);
+});
+
+test('by email, Kira is told to save everything and follow up in ONE email', async () => {
+  const w = world({ responses: [msg([fact('properties', '144 Bold St, two units.', ['pm.properties']), reply('Thanks!\n\nStill need 2 and 3.\n\nKira')])] });
+  const emailCh = { ...channel, id: 'ch-email', type: 'email' as const, address: 'kira@agents.rallycrew.ai', provider: 'cloudflare' };
+  w.store.channels.push(emailCh);
+  w.store.people.find((p) => p.phone === MIKE)!.email = 'mike@example.com';
+  await w.store.createSession({ clientId: channel.clientId, agentId: channel.agentId, address: 'mike@example.com', channelType: 'email', questions: buildQuestionList('property_manager') });
+  const inbound = (await w.store.recordInbound({ channel: emailCh, from: 'mike@example.com', body: '1. 144 Bold St, two units', providerMessageId: '<e1@x>' }))!;
+  await handleInbound(w.deps, { channel: emailCh, conversationId: inbound.conversationId, from: 'mike@example.com', body: '1. 144 Bold St', messageSid: '<e1@x>' }, log);
+  const system = JSON.stringify(w.calls[0].system);
+  assert.match(system, /Then send ONE email/);
+  assert.doesNotMatch(system, /now texting you/);
 });

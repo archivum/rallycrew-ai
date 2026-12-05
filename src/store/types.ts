@@ -64,7 +64,7 @@ export interface AgentRecord {
   status?: string;
 }
 
-export interface OnboardingQuestion { id: string; topic: string; question: string; required: boolean }
+export interface OnboardingQuestion { id: string; topic: string; question: string; required: boolean; /** Shown in the email questionnaire, e.g. "easiest by text". */ hint?: string }
 
 export interface OnboardingSession {
   id: string;

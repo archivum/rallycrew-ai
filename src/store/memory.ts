@@ -216,11 +216,12 @@ export class MemoryStore implements Store {
   }
 
   async activeSession(clientId: string, agentId: string, address: string) {
+    const person = this.people.find((p) => p.clientId === clientId && isPerson(p, address));
     return this.sessions.find((x) => x.clientId === clientId && x.agentId === agentId && x.status === 'active'
-      && x.address.toLowerCase() === address.toLowerCase()) ?? null;
+      && (x.address.toLowerCase() === address.toLowerCase() || (!!person && isPerson(person, x.address)))) ?? null;
   }
   async createSession(s: { clientId: string; agentId: string; address: string; channelType: ChannelType; questions: OnboardingQuestion[] }) {
-    if (await this.activeSession(s.clientId, s.agentId, s.address)) throw new Error('duplicate key: an onboarding session is already active');
+    if (this.sessions.some((x) => x.agentId === s.agentId && x.status === 'active' && x.address.toLowerCase() === s.address.toLowerCase())) throw new Error('duplicate key: an onboarding session is already active');
     const session: OnboardingSession = { ...s, id: randomUUID(), covered: [], status: 'active', startedAt: this.now() };
     this.sessions.push(session);
     return session;

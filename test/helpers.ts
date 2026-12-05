@@ -39,7 +39,7 @@ export function makeStore(opts: { config?: unknown; owners?: boolean; knowledge?
 
 export const EMAIL_SECRET = 'test-email-secret';
 
-export async function makeApp() {
+export async function makeApp(opts: { fetchImpl?: typeof fetch } = {}) {
   const s = makeStore();
   const jobs: InboundJob[] = [];
   const pending: Promise<void>[] = [];
@@ -52,6 +52,7 @@ export async function makeApp() {
       emailWebhookSecret: EMAIL_SECRET,
       onInbound: async (job) => { jobs.push(job); },
       runInBackground: (work) => { pending.push(work()); },
+      fetchImpl: opts.fetchImpl,
     },
     { logger: false },
   );

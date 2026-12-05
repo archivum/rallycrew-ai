@@ -195,7 +195,8 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       ? {
           questions: session.questions,
           covered: session.covered,
-          channel: session.channelType,
+          channel: channel.type,
+          startedBy: session.channelType,
           saved: (await store.listUpdates(channel.clientId, { sessionId: session.id, status: 'staged' })).map(describeUpdate),
         }
       : undefined;

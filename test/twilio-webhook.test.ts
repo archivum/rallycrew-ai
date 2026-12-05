@@ -68,3 +68,34 @@ test('a retried webhook (same MessageSid) runs the agent once', async () => {
   await settle();
   assert.equal(jobs.length, 1);
 });
+
+test('mms: shared contact cards become text, photos are kept, unreadable media becomes a note', async () => {
+  const VCF = 'BEGIN:VCARD\r\nVERSION:3.0\r\nN:Plumber;Dave;;;\r\nFN:Dave Plumber\r\nORG:Dave\'s Plumbing;\r\nTEL;type=CELL:+1 (905) 555-0199\r\nitem1.EMAIL;type=INTERNET:dave@\r\n example.com\r\nEND:VCARD\r\nBEGIN:VCARD\r\nN:Tran;Anna;;;\r\nTEL:4165550101\r\nEND:VCARD\r\n';
+  const auths: string[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    auths.push(String((init?.headers as Record<string, string>).authorization));
+    if (url.endsWith('/card')) return new Response(VCF);
+    if (url.endsWith('/photo')) return new Response(new Uint8Array([0xff, 0xd8, 9]));
+    return new Response('nope', { status: 404 });
+  }) as typeof fetch;
+  const { app, jobs, settle, store } = await makeApp({ fetchImpl });
+  const p = params({
+    Body: 'Here you go', NumMedia: '3',
+    MediaUrl0: 'https://api.twilio.com/media/card', MediaContentType0: 'text/x-vcard',
+    MediaUrl1: 'https://api.twilio.com/media/photo', MediaContentType1: 'image/jpeg',
+    MediaUrl2: 'https://api.twilio.com/media/gone', MediaContentType2: 'text/vcard',
+  });
+  await post(app, p);
+  await settle();
+  assert.equal(jobs.length, 1);
+  const body = store.history(jobs[0].conversationId).at(-1)!.body;
+  assert.equal(body, [
+    'Here you go',
+    "[Shared contact: Dave Plumber, Dave's Plumbing, +1 (905) 555-0199, dave@example.com]",
+    '[Shared contact: Anna Tran, 4165550101]',
+    '[Attached: photo-2.jpg]',
+    "[Sent a contact card that couldn't be opened]",
+  ].join('\n'));
+  assert.deepEqual(store.attachments.map((a) => [a.filename, a.contentType]), [['photo-2.jpg', 'image/jpeg']]);
+  assert.ok(auths.every((a) => a.startsWith('Basic ')), 'media fetched with account credentials');
+});

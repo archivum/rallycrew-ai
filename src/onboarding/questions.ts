@@ -6,7 +6,8 @@
 // them improves every future onboarding.
 import type { OnboardingQuestion } from '../store/types.js';
 
-const q = (id: string, topic: string, question: string, required = true): OnboardingQuestion => ({ id, topic, question, required });
+const q = (id: string, topic: string, question: string, required = true, hint?: string): OnboardingQuestion => ({ id, topic, question, required, ...(hint ? { hint } : {}) });
+const BY_TEXT = 'easiest by text: share their contacts straight from your phone';
 
 /**
  * Core questions: none. The platform already knows the basics, and asking them only adds
@@ -20,8 +21,8 @@ export const CORE_QUESTIONS: OnboardingQuestion[] = [];
 export const TEMPLATE_QUESTIONS: Record<string, OnboardingQuestion[]> = {
   property_manager: [
     q('pm.properties', 'properties', 'Which properties do I look after? For each: the address, the units, and whether it\'s rented long-term or to short-stay guests.'),
-    q('pm.tenants', 'people', 'Who lives in each long-term unit? Name, and a phone or email for each.'),
-    q('pm.contacts', 'people', 'Who else should I know about, like cleaners, a handyman or a plumber? Share their names and contact details.'),
+    q('pm.tenants', 'people', 'Who lives in each long-term unit? Name, and a phone or email for each.', true, BY_TEXT),
+    q('pm.contacts', 'people', 'Who else should I know about, like cleaners, a handyman or a plumber? Share their names and contact details.', true, BY_TEXT),
     q('pm.bills', 'bills', 'Bills: just forward your recent utility and rental bills to me at {email} and I\'ll pick up the details myself. Going forward, forwarding new ones as they arrive is all I need.'),
     q('pm.house_rules', 'properties', 'Any house rules, welcome notes or templates you already send tenants or guests? Feel free to forward them.', false),
     q('pm.access', 'properties', 'How do guests and tenants get in (codes, lockbox, keys), and what can I share versus keep private?', false),
@@ -49,8 +50,8 @@ export function parseClientQuestions(markdown: string): OnboardingQuestion[] {
   return out;
 }
 
-export function buildQuestionList(template: string, clientQuestions: OnboardingQuestion[] = [], vars: { email?: string | null } = {}): OnboardingQuestion[] {
-  const fill = (x: OnboardingQuestion) => ({ ...x, question: x.question.replace('{email}', vars.email || 'my email address') });
+export function buildQuestionList(template: string, clientQuestions: OnboardingQuestion[] = [], vars: { email?: string | null; phone?: string | null } = {}): OnboardingQuestion[] {
+  const fill = (x: OnboardingQuestion) => ({ ...x, question: x.question.replace('{email}', vars.email || 'my email address').replace('{phone}', vars.phone || 'my number') });
   return [...CORE_QUESTIONS, ...(TEMPLATE_QUESTIONS[template] ?? []), ...clientQuestions].map(fill);
 }
 
@@ -65,7 +66,7 @@ export function questionnaireText(questions: OnboardingQuestion[]): string {
   for (const [prefix, title] of SECTIONS) {
     const qs = questions.filter((q) => q.id.startsWith(prefix));
     if (!qs.length) continue;
-    groups.push([title.toUpperCase(), ...qs.map((q) => `${questionNumber(questions, q.id)}. ${q.question}${q.required ? '' : ' (optional)'}`)].join('\n'));
+    groups.push([title.toUpperCase(), ...qs.map((q) => `${questionNumber(questions, q.id)}. ${q.question}${q.required ? '' : ' (optional)'}${q.hint ? ` (${q.hint})` : ''}`)].join('\n'));
   }
   const rest = questions.filter((q) => !SECTIONS.some(([p]) => q.id.startsWith(p)));
   if (rest.length) groups.push(['OTHER', ...rest.map((q) => `${questionNumber(questions, q.id)}. ${q.question}${q.required ? '' : ' (optional)'}`)].join('\n'));

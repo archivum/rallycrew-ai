@@ -1,3 +1,4 @@
+import { fetchMms } from '../twilio/media.js';
 import type { FastifyInstance } from 'fastify';
 import type { Store } from '../store/types.js';
 import type { InboundJob } from '../agent/handle-inbound.js';
@@ -7,6 +8,8 @@ const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>
 
 export interface TwilioRouteDeps {
   store: Store;
+  /** For fetching MMS media (tests swap it). */
+  fetchImpl?: typeof fetch;
   resolveAuthToken: AuthTokenResolver;
   publicBaseUrl: string;
   /** Runs the agent for a stored inbound message. */
@@ -32,7 +35,7 @@ export async function twilioRoutes(app: FastifyInstance, deps: TwilioRouteDeps) 
       return reply.code(403).send('Invalid signature');
     }
 
-    const { From: from, To: to, Body: body = '', MessageSid: messageSid } = params;
+    const { From: from, To: to, Body: text = '', MessageSid: messageSid } = params;
     if (!from || !to || !messageSid) return reply.code(400).send('Missing From, To or MessageSid');
 
     reply.type('text/xml');
@@ -43,12 +46,18 @@ export async function twilioRoutes(app: FastifyInstance, deps: TwilioRouteDeps) 
     }
 
     const log = req.log.child({ client_id: channel.clientId, agent: `${channel.clientSlug}.${channel.agentSlug}` });
+    // Shared contacts become text the agent reads; photos and PDFs are kept as attachments.
+    const mms = Number(params.NumMedia ?? 0) > 0
+      ? await fetchMms(params, { accountSid: params.AccountSid, authToken }, deps.fetchImpl)
+      : { notes: [], files: [] };
+    const body = [text.trim(), ...mms.notes].filter(Boolean).join('\n') || '(empty message)';
     const inbound = await deps.store.recordInbound({ channel, from, body, providerMessageId: messageSid });
     if (!inbound) {
       log.info({ messageSid }, 'duplicate inbound sms ignored');
       return EMPTY_TWIML;
     }
-    log.info({ messageSid }, 'inbound sms');
+    if (mms.files.length) await deps.store.saveAttachments(channel.clientId, inbound.messageId, mms.files);
+    log.info({ messageSid, media: Number(params.NumMedia ?? 0) }, 'inbound sms');
 
     const job: InboundJob = { channel, conversationId: inbound.conversationId, from, body, messageSid };
     runInBackground(() =>
