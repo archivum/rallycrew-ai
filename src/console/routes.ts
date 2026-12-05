@@ -1,6 +1,7 @@
 // /console: a phone-friendly view of every conversation, with feedback.
 // Sign-in is a single-use emailed link; only allow-listed emails (CONSOLE_ADMINS) or
 // console_users rows ever get one. Every query is scoped to what the user may see.
+import { randomInt } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { SendMessage } from '../channels/types.js';
@@ -28,7 +29,7 @@ declare module 'fastify' {
   interface FastifyRequest { consoleUser?: { email: string; scope: Scope } }
 }
 
-const PUBLIC = new Set(['/console/login', '/console/auth', '/console/manifest.webmanifest', '/console/icon.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
+const PUBLIC = new Set(['/console/login', '/console/auth', '/console/code', '/console/manifest.webmanifest', '/console/icon.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
 const html = (reply: FastifyReply, body: string, code = 200) =>
   reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin').send(body);
 
@@ -39,6 +40,9 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
   const secure = deps.baseUrl.startsWith('https://');
   const perEmail = new RateLimiter(3, 15 * 60 * 1000);
   const perIp = new RateLimiter(10, 15 * 60 * 1000);
+  // A 6-digit code has a million values: a few guesses per email per window keeps guessing hopeless.
+  const codeTries = new RateLimiter(5, 15 * 60 * 1000);
+  const codeHash = (email: string, code: string) => hashToken(`code:${email}:${code}`);
   const from = deps.fromAddress ?? 'console@agents.rallycrew.ai';
 
   app.addHook('onRequest', async (req, reply) => {
@@ -74,7 +78,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     const email = String(req.body?.email ?? '').trim().toLowerCase().slice(0, 200);
     const t = now().getTime();
     // Same answer whether or not the address has access, so the page reveals nothing.
-    const done = () => html(reply, loginPage({ sent: true }));
+    const done = () => html(reply, loginPage({ sent: true, email }));
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !perIp.allow(req.ip, t) || !perEmail.allow(email, t)) return done();
     if (admins.has(email)) await deps.repo.ensureOperator(email);
     if (!(await access(email))) {
@@ -88,11 +92,14 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     const token = newToken();
     await deps.repo.createLogin(hashToken(token), email, new Date(t + LINK_TTL_MS));
     const link = `${deps.baseUrl}/console/auth?t=${encodeURIComponent(token)}`;
+    // A code too: an app on the home screen can't receive a link opened in the browser.
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await deps.repo.createLogin(codeHash(email, code), email, new Date(t + LINK_TTL_MS));
     try {
       await deps.sendEmail({
         channel: 'email', from, to: email,
-        body: `Sign in to the Rally Crew console:\n\n${link}\n\nThe link works once, for 15 minutes. If you didn't ask for it, ignore this email.`,
-        email: { subject: 'Your Rally Crew console sign-in link', fromName: 'Rally Crew' },
+        body: `Your Rally Crew sign-in code: ${code.slice(0, 3)} ${code.slice(3)}\n\nOr open this link:\n${link}\n\nThe code and link work once, for 15 minutes. If you didn't ask for this, ignore this email.`,
+        email: { subject: `Rally Crew sign-in code: ${code}`, fromName: 'Rally Crew' },
       });
     } catch (err) {
       req.log.error({ client_id: null, err }, 'console sign-in email failed');
@@ -109,6 +116,19 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     if (!email || !(await access(email))) return html(reply, loginPage({ error: 'That link has expired or was already used. Ask for a new one.' }), 400);
     await deps.store.audit({ clientId: null, agentId: null, action: 'console_login', detail: { email, ip: req.ip } });
     reply.header('set-cookie', sessionCookie(signSession(email, deps.secret, now().getTime()), secure));
+    return reply.redirect('/console', 303);
+  });
+
+  app.post('/console/code', async (req: FastifyRequest<{ Body: { email?: string; code?: string } }>, reply) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase().slice(0, 200);
+    const code = String(req.body?.code ?? '').replace(/\D/g, '');
+    const t = now().getTime();
+    const retry = (error: string) => html(reply, loginPage({ sent: true, email, error }), 400);
+    if (!perIp.allow(req.ip, t) || !codeTries.allow(email, t)) return retry('Too many tries. Wait a few minutes, or ask for a new code.');
+    const ok = code.length === 6 ? await deps.repo.consumeLogin(codeHash(email, code), now()) : null;
+    if (!ok || !(await access(ok))) return retry("That code didn't work. Check it, or ask for a new one.");
+    await deps.store.audit({ clientId: null, agentId: null, action: 'console_login', detail: { email: ok, ip: req.ip, via: 'code' } });
+    reply.header('set-cookie', sessionCookie(signSession(ok, deps.secret, now().getTime()), secure));
     return reply.redirect('/console', 303);
   });
 

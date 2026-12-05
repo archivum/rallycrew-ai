@@ -200,9 +200,12 @@ function shell(title: string, content: string, o: ShellOpts): string {
 }
 
 // ---------- sign-in ----------
-export function loginPage(opts: { sent?: boolean; error?: string } = {}): string {
+export function loginPage(opts: { sent?: boolean; error?: string; email?: string } = {}): string {
   const inner = opts.sent
-    ? `<h1>Check your email</h1><p>If that address has access, a sign-in link is on its way. It works once, for 15 minutes.</p><a class="btn full" href="/console/login">Use a different email</a>`
+    ? `<h1>Check your email</h1><p>${opts.error ? esc(opts.error) : 'If that address has access, a 6-digit code and a sign-in link are on their way.'}</p>
+<form method="post" action="/console/code"><input type="hidden" name="email" value="${esc(opts.email ?? '')}">
+<input name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456" style="width:100%;font:inherit;font-size:22px;letter-spacing:.2em;text-align:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px">
+<button class="btn primary full">Sign in</button></form><p style="margin:14px 0 0;font-size:13px">Or tap the link in the email. <a href="/console/login">Use a different email</a></p>`
     : `<h1>Sign in</h1><p>${opts.error ? esc(opts.error) : "We'll email you a one-time sign-in link."}</p>
 <form method="post" action="/console/login"><input type="email" name="email" required placeholder="you@company.com" autocomplete="email"><button class="btn primary full">Email me a link</button></form>`;
   return `${head('Sign in')}<body><div class="auth"><div class="box">${BRAND}${inner}</div></div></body></html>`;

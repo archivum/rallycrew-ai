@@ -104,7 +104,7 @@ test('a sign-in link goes only to allowed emails, and the page never says which'
   assert.match(stranger.body, /Check your email/);
   assert.equal(emails.length, 0);
   const admin = await app.inject({ method: 'POST', url: '/console/login', ...form({ email: 'Jan@Example.com' }) });
-  assert.equal(admin.body, stranger.body);
+  assert.equal(admin.body.replace('jan@example.com', 'X'), stranger.body.replace('someone@else.com', 'X'), 'same page either way');
   assert.equal(emails.length, 1);
   assert.equal(emails[0]!.to, ADMIN);
   assert.equal(emails[0]!.email?.bcc, undefined, 'a sign-in link is never copied to anyone');
@@ -227,4 +227,21 @@ test('texts and emails are shown apart: one text thread, emails grouped by subje
   assert.match(email, /\/console\/m\/77777777-7777-7777-7777-777777777777\/flag/);
   const activity = (await app.inject({ method: 'GET', url: `/console/c/${CONV}?tab=activity`, headers: c })).body;
   assert.match(activity, /Escalated to the owner/);
+});
+
+test('the 6-digit code signs in once (for home-screen apps), and guessing is cut off', async () => {
+  const { app, emails } = await consoleApp();
+  await app.inject({ method: 'POST', url: '/console/login', ...form({ email: ADMIN }) });
+  const code = /code: (\d{6})$/.exec(emails[0]!.email!.subject)![1]!;
+  assert.match(emails[0]!.body, new RegExp(`${code.slice(0, 3)} ${code.slice(3)}`));
+  const wrong = await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code: code === '000000' ? '111111' : '000000' }) });
+  assert.equal(wrong.statusCode, 400);
+  const ok = await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code: `${code.slice(0, 3)} ${code.slice(3)}` }) });
+  assert.equal(ok.statusCode, 303);
+  assert.match(String(ok.headers['set-cookie']), /rc_console=/);
+  const again = await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code }) });
+  assert.equal(again.statusCode, 400, 'single use');
+  for (let i = 0; i < 3; i++) await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code: '999999' }) });
+  const blocked = await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code: '999999' }) });
+  assert.match(blocked.body, /Too many tries/);
 });
