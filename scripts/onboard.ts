@@ -1,6 +1,7 @@
 // Onboarding: an agent interviews a client's point of contact, by text or email.
 //   npm run onboard -- questions [template]            print the built-in questions (core + template)
-//   npm run onboard -- start <client> --person <phone|email> --via sms|email [--questions file.md] [--agent pm]
+//   npm run onboard -- start <client> --person <phone|email> --via sms|email [--questions file.md] [--agent pm] [--no-text]
+//     By email, a short heads-up text also goes to their phone (unless --no-text).
 //   npm run onboard -- status <client>
 //   npm run onboard -- cancel <client> --person <phone|email>
 //   npm run onboard -- golive <client> --person <phone|email> [--roles owner,approver]
@@ -34,6 +35,7 @@ const via = flag('via') as ChannelType | undefined;
 const questionsFile = flag('questions');
 const agentSlug = flag('agent');
 const rolesFlag = flag('roles');
+const noText = argv.includes('--no-text') ? (argv.splice(argv.indexOf('--no-text'), 1), true) : false;
 const [cmd, clientSlug] = argv;
 
 if (cmd === 'questions') {
@@ -96,9 +98,27 @@ try {
       quietHoursGraceMinutes: 0, subject: `Getting set up with ${persona}`,
       debugLabel: `${persona} → onboarding`,
     });
-    await store.audit({ clientId, agentId: agentRow.id, action: 'onboarding_started', detail: { session_id: session.id, address: person, via, questions: questions.length } });
+    // By email, a heads-up text so they look for it (and know texting works too).
+    let texted: string | null = null;
+    if (via === 'email' && !noText && smsCh) {
+      const phone = (await pool.query<{ phone: string | null }>(
+        `SELECT p.phone FROM people p JOIN client_people cp ON cp.person_id = p.id AND cp.client_id = $1
+          WHERE lower(p.email) = lower($2) OR lower($2) = ANY(p.other_emails) LIMIT 1`, [clientId, person],
+      )).rows[0]?.phone;
+      if (phone) {
+        const conv = await store.ensureConversation(smsCh, phone);
+        const r = await deliver({ store, sendMessage }, {
+          channel: smsCh, conversationId: conv, to: phone, reason: 'onboarding_heads_up', timezone: agentRow.timezone, quietHoursGraceMinutes: 0,
+          body: `Hi${first}, ${persona} here. I just emailed you (${person}) a few quick questions to get set up. Answer there whenever suits, or text me anything that's easier from your phone, like contacts.`,
+          debugLabel: `${persona} → onboarding`,
+        });
+        texted = r.sent ? `Heads-up text sent to ${phone}.` : `Heads-up text to ${phone} goes out ${r.local} (quiet hours).`;
+      }
+    }
+    await store.audit({ clientId, agentId: agentRow.id, action: 'onboarding_started', detail: { session_id: session.id, address: person, via, questions: questions.length, heads_up_text: !!texted } });
     console.log(`Onboarding started with ${name} by ${via}: ${questions.length} questions (${clientQuestions.length} client-specific).`);
     console.log(result.sent ? 'Welcome message sent.' : `It's quiet hours: the welcome goes out ${result.local}.`);
+    if (texted) console.log(texted);
   } else if (cmd === 'status') {
     const { rows } = await pool.query(
       `SELECT * FROM onboarding_sessions WHERE client_id = $1 ORDER BY started_at DESC LIMIT 10`, [clientId],
