@@ -2,7 +2,6 @@
 // Sign-in is a single-use emailed link; only allow-listed emails (CONSOLE_ADMINS) or
 // console_users rows ever get one. Every query is scoped to what the user may see.
 import { randomInt } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { SendMessage } from '../channels/types.js';
 import type { Store } from '../store/types.js';
@@ -10,6 +9,7 @@ import { applyUpdates } from '../learning/updates.js';
 import { COOKIE, LINK_TTL_MS, RateLimiter, hashToken, newToken, readCookie, sessionCookie, signSession, verifySession } from './auth.js';
 import type { ConsoleRepo, Scope } from './repo.js';
 import { SERIF_ITALIC, SERIF_REGULAR } from './fonts.js';
+import { ICON_180, ICON_512 } from './icons.js';
 import { MANIFEST, confirmPage, conversationPage, inboxPage, loginPage, todayPage, type Tab } from './views.js';
 
 export interface ConsoleDeps {
@@ -29,7 +29,7 @@ declare module 'fastify' {
   interface FastifyRequest { consoleUser?: { email: string; scope: Scope } }
 }
 
-const PUBLIC = new Set(['/console/login', '/console/auth', '/console/code', '/console/manifest.webmanifest', '/console/icon.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
+const PUBLIC = new Set(['/console/login', '/console/auth', '/console/code', '/console/manifest.webmanifest', '/console/icon.png', '/console/icon-512.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
 const html = (reply: FastifyReply, body: string, code = 200) =>
   reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin').send(body);
 
@@ -66,7 +66,8 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
   }
 
   app.get('/console/manifest.webmanifest', async (_req, reply) => reply.header('content-type', 'application/manifest+json').send(MANIFEST));
-  app.get('/console/icon.png', async (_req, reply) => reply.header('content-type', 'image/png').header('cache-control', 'public, max-age=86400').send(ICON));
+  app.get('/console/icon.png', async (_req, reply) => reply.header('content-type', 'image/png').header('cache-control', 'public, max-age=86400').send(ICON_180));
+  app.get('/console/icon-512.png', async (_req, reply) => reply.header('content-type', 'image/png').header('cache-control', 'public, max-age=86400').send(ICON_512));
 
   for (const [name, bytes] of [['newsreader.woff2', SERIF_REGULAR], ['newsreader-italic.woff2', SERIF_ITALIC]] as const) {
     app.get(`/console/fonts/${name}`, async (_req, reply) => reply.header('content-type', 'font/woff2').header('cache-control', 'public, max-age=31536000, immutable').send(bytes));
@@ -197,27 +198,3 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     return reply.redirect(`/console/c/${m.conversationId}#m-${m.id}`, 303);
   });
 }
-
-/** 180x180 home-screen icon: a dark tile with a green dot. Built once, no image file to ship. */
-const ICON = (() => {
-  const size = 180;
-  const raw = Buffer.alloc((size * 3 + 1) * size);
-  for (let y = 0; y < size; y++) {
-    raw[y * (size * 3 + 1)] = 0;
-    for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x - 90, y - 90);
-      const [r, g, b] = d < 44 ? [34, 197, 94] : [17, 24, 39];
-      raw.set([r, g, b], y * (size * 3 + 1) + 1 + x * 3);
-    }
-  }
-  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-  const crc = (buf: Buffer) => { let c = 0xffffffff; for (const byte of buf) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type: string, data: Buffer) => {
-    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-    const td = Buffer.concat([Buffer.from(type), data]);
-    const c = Buffer.alloc(4); c.writeUInt32BE(crc(td));
-    return Buffer.concat([len, td, c]);
-  };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4); ihdr.set([8, 2, 0, 0, 0], 8);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-})();
