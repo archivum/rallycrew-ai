@@ -159,6 +159,7 @@ test('persona: default name, role-specific name, personality and AI disclosure r
   assert.match(stable.text, /You are Kira, the property management assistant for Le Chi/);
   assert.match(stable.text, /Never lie about it either: if someone sincerely asks whether you're a person, a bot or an AI, say honestly that you're an AI assistant for Le Chi/);
   assert.match(stable.text, /## Personality\nCalm and practical\./);
+  assert.match(stable.text, /Say who you are only the first time you ever message someone/);
   assert.ok(stable.cache_control, 'stable block is cached');
   assert.match(tenantCtx.text, /your name is Kira/);
   assert.match(ownerCtx.text, /your name is Le Chi Assistant/);

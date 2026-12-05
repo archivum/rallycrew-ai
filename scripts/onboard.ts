@@ -7,6 +7,7 @@
 //   npm run onboard -- golive <client> --person <phone|email> [--roles owner,approver]
 // `start` is the only thing that contacts a client. What they say is collected and
 // sent to the client's approver as one YES/NO batch before anything is saved.
+import { headsUpText, smsWelcomeText } from '../src/onboarding/texts.js';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { loadConfig } from '../src/config.js';
@@ -77,6 +78,11 @@ try {
     const name = displayName(who.name, person!);
     const first = name.startsWith('+') || name.includes('@') ? '' : ` ${name.split(' ')[0]}`;
     const quiet = `I'll only message you between 8am and 9pm unless it's an emergency.`;
+    /** Whether the agent already texted this number (then texts don't re-introduce it). */
+    const hasTexted = async (phone: string) => !!smsCh && (await pool.query(
+      `SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id
+        WHERE c.channel_id = $1 AND c.counterpart = $2 AND m.direction = 'out' LIMIT 1`, [smsCh.id, phone],
+    )).rowCount! > 0;
     const body = via === 'email'
       ? [
           `Hi${first},`,
@@ -88,7 +94,7 @@ try {
           `Thanks! Once you've replied, I'll send a quick summary for you to confirm.`,
           persona,
         ].join('\n\n')
-      : `Hi${first}, I'm ${persona}, and I'll be working with you as your assistant: answering tenants and guests around the clock and checking with you before anything important. ${quiet} To get set up I have a few quick questions. Reply whenever you're ready.`;
+      : smsWelcomeText({ persona, first: first.trim(), alreadyTexted: await hasTexted(person!) });
 
     const session = await store.createSession({ clientId, agentId: agentRow.id, address: person!, channelType: via!, questions });
     const conversationId = await store.ensureConversation(channel, person!);
@@ -109,7 +115,7 @@ try {
         const conv = await store.ensureConversation(smsCh, phone);
         const r = await deliver({ store, sendMessage }, {
           channel: smsCh, conversationId: conv, to: phone, reason: 'onboarding_heads_up', timezone: agentRow.timezone, quietHoursGraceMinutes: 0,
-          body: `Hi${first}, ${persona} here. I just emailed you (${person}) a few quick questions to get set up. Answer there whenever suits, or text me anything that's easier from your phone, like contacts.`,
+          body: headsUpText({ persona, first: first.trim(), alreadyTexted: await hasTexted(phone), email: person! }),
           debugLabel: `${persona} → onboarding`,
         });
         texted = r.sent ? `Heads-up text sent to ${phone}.` : `Heads-up text to ${phone} goes out ${r.local} (quiet hours).`;

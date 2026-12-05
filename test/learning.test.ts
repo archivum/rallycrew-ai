@@ -216,3 +216,15 @@ test('by email, Kira is told to save everything and follow up in ONE email', asy
   assert.match(system, /Then send ONE email/);
   assert.doesNotMatch(system, /now texting you/);
 });
+
+test('scripted onboarding texts introduce Kira only to someone she has never texted', async () => {
+  const { headsUpText, smsWelcomeText } = await import('../src/onboarding/texts.js');
+  const fresh = { persona: 'Kira', first: 'Mike', alreadyTexted: false };
+  const known = { ...fresh, alreadyTexted: true };
+  assert.match(headsUpText({ ...fresh, email: 'm@x.com' }), /^Hi Mike, it's Kira\. I just emailed you \(m@x\.com\)/);
+  const again = headsUpText({ ...known, email: 'm@x.com' });
+  assert.match(again, /^I just emailed you \(m@x\.com\)/);
+  assert.doesNotMatch(again, /Mike|Kira/);
+  assert.match(smsWelcomeText(fresh), /^Hi Mike, I'm Kira/);
+  assert.doesNotMatch(smsWelcomeText(known), /Mike|Kira/);
+});
