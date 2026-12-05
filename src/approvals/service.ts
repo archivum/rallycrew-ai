@@ -6,6 +6,7 @@ import type { ApprovalPayload, ApprovalRecord, ChannelRecord, PersonRecord } fro
 import { parseApprovalReply, pickCode } from './codes.js';
 import { roleLabel } from '../channels/index.js';
 import { reviseApproval } from './revise.js';
+import { applyUpdates, rejectUpdates } from '../learning/updates.js';
 
 export const APPROVAL_TTL_HOURS = 48;
 /** Results reach a requester during quiet hours only if they texted within this window. */
@@ -53,10 +54,14 @@ async function nameOf(deps: ApprovalDeps, clientId: string, address: string): Pr
 function requestText(a: ApprovalRecord, requesterName: string, opts: { showRef: boolean; revised?: boolean }): string {
   const ref = opts.showRef ? ` (ref ${a.code})` : '';
   const head = opts.revised ? `Revised${ref}: ${a.summary}` : `Approval needed${ref}: ${a.summary}`;
-  const how = opts.showRef
-    ? `Reply YES ${a.code} or NO ${a.code}, or EDIT ${a.code} with your changes.`
-    : 'Reply YES or NO, or EDIT with your changes.';
-  return [head, `If you approve, I'll send ${requesterName}: "${a.payload.on_approve.body}"`, how].join('\n\n');
+  const code = opts.showRef ? ` ${a.code}` : '';
+  // Learning approvals can't be edited in place: corrections come back through the conversation.
+  const how = a.payload.apply
+    ? `Reply YES${code} to save or NO${code} to discard.`
+    : `Reply YES${code} or NO${code}, or EDIT${code} with your changes.`;
+  const body = a.payload.on_approve.body;
+  const preview = body ? `If you approve, I'll send ${requesterName}: "${body}"` : null;
+  return [head, preview, how].filter(Boolean).join('\n\n');
 }
 
 /** Codes are only worth showing when more than one request is waiting. */
@@ -167,6 +172,11 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
   const requesterName = await nameOf(deps, channel.clientId, target.requester);
   const others = approvers.filter((p) => p.personId !== approver.personId && p.phone);
 
+  if (parsed.decision === 'edit' && target.payload.apply) {
+    await answer('To change what I learned, reply NO and tell me the corrections (or tell me directly). Reply YES to save it as is.');
+    return true;
+  }
+
   if (parsed.decision === 'edit') {
     const revision = await reviseApproval(
       deps.createMessage, deps.model,
@@ -209,17 +219,34 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
     detail: { approval_id: target.id, code: target.code, status, by: approver.personId, note: parsed.note },
   });
 
+  const updateIds = target.payload.apply?.update_ids ?? [];
+  if (updateIds.length) {
+    try {
+      if (status === 'approved') await applyUpdates(deps, channel.clientId, channel.agentId, updateIds, approver.phone ?? approver.personId);
+      else await rejectUpdates(deps, channel.clientId, channel.agentId, updateIds, 'rejected', approver.phone ?? approver.personId);
+    } catch (err) {
+      log.error({ client_id: channel.clientId, err, approval_id: target.id }, 'applying agent updates failed');
+      await answer(`Something went wrong saving that, so nothing was changed. The team has been notified.`);
+      return true;
+    }
+  }
+
   const body = status === 'approved' ? target.payload.on_approve.body : target.payload.on_reject.body;
-  const result = await deliver(deps, {
-    channel: requesterConv.channel, conversationId: target.conversationId, to: target.requester, body,
-    reason: `approval_${status}`, timezone: info.timezone, quietHoursGraceMinutes: QUIET_GRACE_MIN,
-    debugLabel: await requesterLabel(deps, info, channel.clientId, target.requester),
-  });
-  const verb = status === 'approved' ? 'Approved' : 'Declined';
+  const verb = updateIds.length ? (status === 'approved' ? 'Saved' : 'Discarded') : status === 'approved' ? 'Approved' : 'Declined';
   const ref = pending.length > 1 ? ` (${target.code})` : '';
-  await answer(result.sent
-    ? `${verb}${ref}. I've let ${requesterName} know.`
-    : `${verb}${ref}. It's quiet hours, so ${requesterName} will get the message ${result.local}.`);
+  if (!body) {
+    // Nothing to tell the requester (e.g. a fact a staff member mentioned in passing).
+    await answer(`${verb}${ref}.`);
+  } else {
+    const result = await deliver(deps, {
+      channel: requesterConv.channel, conversationId: target.conversationId, to: target.requester, body,
+      reason: `approval_${status}`, timezone: info.timezone, quietHoursGraceMinutes: QUIET_GRACE_MIN,
+      debugLabel: await requesterLabel(deps, info, channel.clientId, target.requester),
+    });
+    await answer(result.sent
+      ? `${verb}${ref}. I've let ${requesterName} know.`
+      : `${verb}${ref}. It's quiet hours, so ${requesterName} will get the message ${result.local}.`);
+  }
   if (others.length) {
     const who = displayName(approver.name, approver.phone ?? '');
     await textStaff(deps, channel, others, `${who} ${status} this: ${target.summary}`, 'approval_notice', info);
@@ -235,6 +262,11 @@ export async function expireApprovals(deps: ApprovalDeps, log: FastifyBaseLogger
       const info = await agentInfo(deps, a.clientId, a.agentId);
       const conv = await deps.store.loadConversation(a.clientId, a.conversationId);
       await deps.store.audit({ clientId: a.clientId, agentId: a.agentId, action: 'approval_expired', detail: { approval_id: a.id, code: a.code } });
+      if (a.payload.apply?.update_ids.length) {
+        // Unconfirmed learning just lapses; nobody needs a message about it.
+        await rejectUpdates(deps, a.clientId, a.agentId, a.payload.apply.update_ids, 'expired');
+        continue;
+      }
       if (!conv) continue;
       const requesterName = await nameOf(deps, a.clientId, a.requester);
       const first = requesterName.startsWith('+') ? '' : ` ${requesterName.split(' ')[0]}`;

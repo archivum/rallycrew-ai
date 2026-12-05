@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { personaFor, type AgentConfig } from './config.js';
 import { templateText } from './templates.js';
+import type { OnboardingQuestion } from '../store/types.js';
 
 export interface AgentContext {
   clientName: string;
@@ -34,8 +35,37 @@ export interface PendingApproval {
   createdAt: Date;
 }
 
+export interface OnboardingContext {
+  questions: OnboardingQuestion[];
+  covered: string[];
+  /** Short descriptions of what has been saved so far in this session. */
+  saved: string[];
+}
+
+function onboardingSection(o: OnboardingContext, business: string, who: string): string {
+  const covered = new Set(o.covered);
+  const open = o.questions.filter((x) => !covered.has(x.id));
+  const done = o.questions.filter((x) => covered.has(x.id));
+  return [
+    `## Onboarding (in progress with this person)`,
+    `${who} is setting you up for ${business}. The goal: learn what you need to do the job well, in about 10 minutes of their time. Make it feel like a friendly, efficient chat, not a form.`,
+    `- Ask one or two questions at a time and acknowledge answers. Never paste the whole list.`,
+    `- Skip anything your knowledge already answers (or confirm it in one line).`,
+    `- Save each useful answer with remember, one fact or one contact per call, listing the question ids it covers. Then reply with your next question.`,
+    `- They can stop anytime and pick up later. If they say later or go quiet, that's fine; say so warmly.`,
+    `- Ask optional questions only if the conversation has room for them.`,
+    `- When the required questions are covered (or they want to stop for good), send a short recap of what you saved and ask them to confirm. Once they confirm (save any corrections first), call complete_onboarding, then thank them with reply.`,
+    `- Your normal rules still apply: money, legal matters and complaints are escalated, not decided here.`,
+    ``,
+    `Still to cover:`,
+    ...(open.length ? open.map((x) => `- [${x.id}]${x.required ? '' : ' (optional)'} ${x.question}`) : ['- Nothing: time for the recap.']),
+    ...(done.length ? [``, `Already covered: ${done.map((x) => x.id).join(', ')}`] : []),
+    ...(o.saved.length ? [``, `Saved so far:`, ...o.saved.map((x) => `- ${x}`)] : []),
+  ].join('\n');
+}
+
 export function buildSystem(
-  agent: AgentContext, sender: SenderContext, now: Date, pending: PendingApproval[] = [],
+  agent: AgentContext, sender: SenderContext, now: Date, pending: PendingApproval[] = [], onboarding?: OnboardingContext,
 ): Anthropic.Beta.BetaTextBlockParam[] {
   const defaultPersona = agent.config.persona_name ?? `the ${agent.clientName} assistant`;
   let stable = templateText(agent.template)
@@ -71,9 +101,10 @@ export function buildSystem(
       return `- Decision pending behind the scenes (asked ${ago}): ${p.summary}`;
     }),
   ].filter(Boolean).join('\n');
+  const perRequestFull = onboarding ? `${perRequest}\n\n${onboardingSection(onboarding, agent.clientName, shownName ?? 'This person')}` : perRequest;
 
   return [
     { type: 'text', text: stable, cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: perRequest },
+    { type: 'text', text: perRequestFull },
   ];
 }

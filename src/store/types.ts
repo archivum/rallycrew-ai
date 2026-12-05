@@ -60,6 +60,40 @@ export interface AgentRecord {
   template: string;
   config: unknown;
   knowledge: string;
+  /** active | paused | archived | onboarding. Optional in older test fixtures: treated as active. */
+  status?: string;
+}
+
+export interface OnboardingQuestion { id: string; topic: string; question: string; required: boolean }
+
+export interface OnboardingSession {
+  id: string;
+  clientId: string;
+  agentId: string;
+  address: string;
+  channelType: ChannelType;
+  questions: OnboardingQuestion[];
+  covered: string[];
+  status: 'active' | 'submitted' | 'cancelled';
+  startedAt: Date;
+}
+
+export type UpdateKind = 'fact' | 'contact';
+export interface FactPayload { topic: string; fact: string }
+export interface ContactPayload { name: string; role: string; phone: string | null; email: string | null; notes: string | null }
+export type UpdateStatus = 'staged' | 'pending' | 'applied' | 'rejected' | 'expired';
+
+export interface AgentUpdate {
+  id: string;
+  clientId: string;
+  agentId: string;
+  sessionId: string | null;
+  proposedBy: string;
+  kind: UpdateKind;
+  payload: FactPayload | ContactPayload;
+  status: UpdateStatus;
+  approvalId: string | null;
+  createdAt: Date;
 }
 
 export interface SenderRecord {
@@ -77,6 +111,8 @@ export interface PersonRecord {
 export interface ApprovalPayload {
   on_approve: { body: string };
   on_reject: { body: string };
+  /** Agent updates to apply on YES (and reject on NO or expiry). */
+  apply?: { update_ids: string[] };
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'edited';
@@ -177,4 +213,17 @@ export interface Store {
   findAgentChannel(clientId: string, agentId: string, type: ChannelType): Promise<ChannelRecord | null>;
   recordOutbound(msg: OutboundRecord): Promise<void>;
   audit(entry: AuditEntry): Promise<void>;
+
+  // Learning and onboarding
+  activeSession(clientId: string, agentId: string, address: string): Promise<OnboardingSession | null>;
+  createSession(s: { clientId: string; agentId: string; address: string; channelType: ChannelType; questions: OnboardingQuestion[] }): Promise<OnboardingSession>;
+  markCovered(sessionId: string, questionIds: string[]): Promise<void>;
+  setSessionStatus(sessionId: string, status: 'submitted' | 'cancelled'): Promise<void>;
+  createUpdate(u: { clientId: string; agentId: string; sessionId: string | null; proposedBy: string; kind: UpdateKind; payload: FactPayload | ContactPayload; status: 'staged' | 'pending' }): Promise<AgentUpdate>;
+  listUpdates(clientId: string, filter: { ids?: string[]; sessionId?: string; status?: UpdateStatus }): Promise<AgentUpdate[]>;
+  setUpdates(clientId: string, ids: string[], change: { status: UpdateStatus; approvalId?: string; decidedBy?: string }): Promise<void>;
+  /** Appends lines to the agent's knowledge as one new profile version (who and why recorded). */
+  appendKnowledge(clientId: string, agentId: string, text: string, actor: string, note: string): Promise<void>;
+  /** Finds or creates the person (matching phone or email) and gives them the role for this client. */
+  addClientPerson(clientId: string, p: { name: string; phone: string | null; email: string | null; role: string; notes: string | null }): Promise<string>;
 }

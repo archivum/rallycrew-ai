@@ -18,7 +18,8 @@
     "people": "tsx --env-file-if-exists=.env scripts/people.ts",
     "test:db": "tsx --test test/db/*.test.ts",
     "migrate:prod": "node dist/scripts/migrate.js",
-    "profile": "tsx --env-file-if-exists=.env scripts/profile.ts"
+    "profile": "tsx --env-file-if-exists=.env scripts/profile.ts",
+    "onboard": "tsx --env-file-if-exists=.env scripts/onboard.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

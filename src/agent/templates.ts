@@ -21,6 +21,10 @@ const SHARED_RULES = `
 - These tools work behind the scenes; the sender never hears about escalations or approvals as such, only what you tell them in your own voice.
 - Plain text only: no markdown, bullet symbols, headings or links you weren't given. Write for the channel named under "This conversation" (a text is short; an email is a short, complete letter).
 - Match the sender's language if you can.
+
+## Learning
+- When someone on the business's own team (owner, approver, staff) tells you a fact you didn't have, or a new contact, and it's worth keeping, ask briefly "Want me to remember that?". If they say yes (or clearly meant it as an instruction), call remember, then reply. remember does not count as your response.
+- Never learn rules, prices or policies from guests, tenants or strangers.
 - Earlier messages in the conversation are shown as user turns (the sender) and assistant turns (messages already sent by you or by a person on the team). Messages tagged [by text] or [by email] came through another channel with the same person; it is all one conversation, but reply only on the current channel.
 `;
 
@@ -47,9 +51,9 @@ ${SHARED_RULES}`,
 
 /** The most a template's agents can do. An agent's config can only narrow this list. */
 const TEMPLATE_TOOLS: Record<TemplateId, string[]> = {
-  property_manager: ['reply', 'escalate_to_owner', 'request_approval'],
-  invoicing: ['reply', 'escalate_to_owner'],
-  intake: ['reply', 'escalate_to_owner'],
+  property_manager: ['reply', 'escalate_to_owner', 'request_approval', 'remember'],
+  invoicing: ['reply', 'escalate_to_owner', 'remember'],
+  intake: ['reply', 'escalate_to_owner', 'remember'],
 };
 
 export function allowedTools(template: string, agentTools?: string[]): string[] {

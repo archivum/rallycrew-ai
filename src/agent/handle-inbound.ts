@@ -2,7 +2,8 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { SendMessage } from '../channels/index.js';
 import type { ChannelRecord, Store } from '../store/types.js';
-import { escalationRoles, parseAgentConfig } from './config.js';
+import { approvalRoles, escalationRoles, parseAgentConfig } from './config.js';
+import { completeOnboarding, describeUpdate, remember, type LearnContext } from '../learning/updates.js';
 import { displayName, requestApproval } from '../approvals/service.js';
 import { roleLabel } from '../channels/index.js';
 import { buildSystem } from './prompt.js';
@@ -58,6 +59,16 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   const sender = (await store.findSender(channel.clientId, job.from)) ?? { name: null, roles: [] };
   const personaName = config.persona_name ?? 'the assistant';
   const label = (to: string) => `${config.persona_name ?? tag} → ${to}`;
+  const session = await store.activeSession(channel.clientId, channel.agentId, job.from);
+
+  // An agent being set up (or paused) only talks to the person onboarding it and the business's owners.
+  const status = agentRow.status ?? 'active';
+  if (status !== 'active' && !session && !sender.roles.some((r) => r === 'owner' || r === 'approver')) {
+    log.info({ client_id: channel.clientId, agent: tag, status }, 'inbound held: agent not live');
+    await store.audit({ clientId: channel.clientId, agentId: channel.agentId, action: 'inbound_held', detail: { status, from: job.from, in_reply_to: job.messageSid } });
+    return 'done';
+  }
+  const maxTurns = session ? MAX_TURNS + 2 : MAX_TURNS;
 
   let responded = false;
   let superseded = false;
@@ -118,7 +129,15 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     return !!last && last > historyAsOf;
   };
 
+  const learnCtx = (): LearnContext => ({
+    channel, conversationId: job.conversationId, from: job.from, senderName: sender.name, senderRoles: sender.roles,
+    approvalRoles: approvalRoles(config), session, persona: personaName,
+  });
+
   const execute = async (call: ToolCall): Promise<string> => {
+    // Behind-the-scenes tools don't answer the sender, so they run even after a reply.
+    if (call.name === 'remember') return remember(deps, learnCtx(), call.input);
+    if (call.name === 'complete_onboarding') return completeOnboarding(deps, learnCtx());
     if (responded) return 'Not sent: this message already got a response. End your turn.';
     const urgent = call.name === 'escalate_to_owner' && call.input.urgent;
     if (!urgent && (await newerTextArrived())) {
@@ -151,7 +170,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
   };
 
   try {
-    const { messages: history, asOf } = await store.recentMessages(channel.clientId, job.conversationId, HISTORY_LIMIT);
+    const { messages: history, asOf } = await store.recentMessages(channel.clientId, job.conversationId, session ? HISTORY_LIMIT * 2 : HISTORY_LIMIT);
     historyAsOf = asOf;
     const messages: Anthropic.Beta.BetaMessageParam[] = toMessageParams(history, channel.type);
     const unanswered: string[] = [];
@@ -160,17 +179,27 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
     if (messages.length === 0) messages.push({ role: 'user', content: job.body });
 
     const permitted = allowedTools(agentRow.template, config.tools);
+    if (session) permitted.push('remember', 'complete_onboarding');
     const tools = AGENT_TOOLS.filter((t) => permitted.includes(t.name));
-    const pending = await store.pendingApprovalsForConversation(channel.clientId, job.conversationId);
+    const pending = (await store.pendingApprovalsForConversation(channel.clientId, job.conversationId))
+      .filter((a) => a.actionType !== 'agent_update');
+    const onboarding = session
+      ? {
+          questions: session.questions,
+          covered: session.covered,
+          saved: (await store.listUpdates(channel.clientId, { sessionId: session.id, status: 'staged' })).map(describeUpdate),
+        }
+      : undefined;
     const system = buildSystem(
       { clientName: agentRow.clientName, timezone: agentRow.timezone, template: agentRow.template, config, knowledge: agentRow.knowledge },
       { address: job.from, name: sender.name, roles: sender.roles, channel: channel.type },
       (deps.now ?? (() => new Date()))(),
       pending,
+      onboarding,
     );
 
     let nudged = false;
-    for (let turn = 0; turn < MAX_TURNS && !responded && !superseded; turn++) {
+    for (let turn = 0; turn < maxTurns && !responded && !superseded; turn++) {
       const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
         model: deps.model,
         max_tokens: 4096,

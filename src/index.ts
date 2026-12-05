@@ -2,9 +2,7 @@ import pg from 'pg';
 import { loadConfig } from './config.js';
 import { buildServer } from './server.js';
 import { createPgStore } from './store/pg.js';
-import { createSendMessage, withDebugLabels } from './channels/index.js';
-import { createTwilioSender } from './channels/twilio.js';
-import { createCloudflareEmailSender } from './channels/cloudflare-email.js';
+import { buildSendMessage } from './wiring.js';
 import { createAuthTokenResolver } from './twilio/signature.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { handleInbound } from './agent/handle-inbound.js';
@@ -16,15 +14,7 @@ const config = loadConfig();
 const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
 const store = createPgStore(pool);
-const sendMessage = withDebugLabels(
-  createSendMessage({
-    sms: createTwilioSender(config.twilioAccountSid, config.twilioAuthToken),
-    ...(config.cloudflareAccountId && config.cloudflareEmailToken
-      ? { email: createCloudflareEmailSender(config.cloudflareAccountId, config.cloudflareEmailToken) }
-      : {}),
-  }),
-  process.env.DEBUG_LABELS === 'true',
-);
+const sendMessage = buildSendMessage(config);
 const anthropic = new Anthropic({ timeout: 60_000 });
 const agentDeps = {
   store,

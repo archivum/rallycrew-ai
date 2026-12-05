@@ -23,7 +23,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -181,4 +181,39 @@ test('a person is recognised by any of their emails, and history joins across th
   const w = (await store.recordInbound({ channel: email, from: 'jan@work.example', body: 'emailed from work', providerMessageId: '<j2@x>' }))!;
   const bodies = (await store.recentMessages(channel.clientId, w.conversationId, 50)).messages.map((m) => m.body);
   assert.ok(bodies.includes('texted from phone') && bodies.includes('emailed from work'));
+});
+
+test('learning: sessions, staged updates, knowledge versions, contacts, onboarding status', async () => {
+  const { clientId, agentId } = channel;
+  await pool.query(`UPDATE agents SET status = 'onboarding' WHERE id = $1`, [agentId]);
+  assert.equal((await store.loadAgent(clientId, agentId))?.status, 'onboarding');
+
+  const q = [{ id: 'core.hours', topic: 'hours', question: 'Hours?', required: true }];
+  const s = await store.createSession({ clientId, agentId, address: '+14165550002', channelType: 'sms', questions: q });
+  await assert.rejects(store.createSession({ clientId, agentId, address: '+14165550002', channelType: 'sms', questions: q }), 'one active session per address');
+  assert.equal((await store.activeSession(clientId, agentId, '+14165550002'))?.id, s.id);
+  await store.markCovered(s.id, ['core.hours']);
+  await store.markCovered(s.id, ['core.hours']);
+  assert.deepEqual((await store.activeSession(clientId, agentId, '+14165550002'))?.covered, ['core.hours']);
+
+  const f = await store.createUpdate({ clientId, agentId, sessionId: s.id, proposedBy: '+14165550002', kind: 'fact', payload: { topic: 'hours', fact: 'Open 9 to 6.' }, status: 'staged' });
+  const c = await store.createUpdate({ clientId, agentId, sessionId: s.id, proposedBy: '+14165550002', kind: 'contact', payload: { name: 'Sam Tenant', role: 'worker', phone: TENANT, email: 'sam2@example.com', notes: null }, status: 'staged' });
+  assert.equal((await store.listUpdates(clientId, { sessionId: s.id, status: 'staged' })).length, 2);
+  await store.setUpdates(clientId, [f.id, c.id], { status: 'applied', decidedBy: OWNER });
+  assert.deepEqual((await store.listUpdates(clientId, { ids: [f.id] }))[0].status, 'applied');
+
+  await store.appendKnowledge(clientId, agentId, '## Learned\n- hours: Open 9 to 6.', OWNER, 'learned 1 fact(s)');
+  const v = (await pool.query(`SELECT knowledge, changed_by, note FROM agent_versions WHERE agent_id = $1 ORDER BY version DESC LIMIT 1`, [agentId])).rows[0];
+  assert.match(v.knowledge, /Checkout is noon\.\n\n## Learned\n- hours: Open 9 to 6\./);
+  assert.deepEqual([v.changed_by, v.note], [OWNER, 'learned 1 fact(s)']);
+
+  // An existing person (Sam, by phone) gets the new role; their name and email are not overwritten.
+  await store.addClientPerson(clientId, { name: 'Sam Tenant', phone: TENANT, email: 'sam2@example.com', role: 'worker', notes: null });
+  assert.deepEqual(await store.findSender(clientId, TENANT), { name: 'Sam', roles: ['tenant', 'worker'] });
+  await store.addClientPerson(clientId, { name: 'Dave Plumber', phone: '+14165550123', email: null, role: 'worker', notes: 'plumber' });
+  assert.deepEqual(await store.findSender(clientId, '+14165550123'), { name: 'Dave Plumber', roles: ['worker'] });
+
+  await store.setSessionStatus(s.id, 'submitted');
+  assert.equal(await store.activeSession(clientId, agentId, '+14165550002'), null);
+  await pool.query(`UPDATE agents SET status = 'active' WHERE id = $1`, [agentId]);
 });

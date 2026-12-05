@@ -2,7 +2,8 @@
 // including atomic approval decisions and history ordering by time.
 import { randomUUID } from 'node:crypto';
 import type {
-  AgentRecord, ApprovalRecord, AuditEntry, ChannelRecord, EmailMeta, NewApproval, NewAttachment, OutboxItem, Store, StoredMessage,
+  AgentRecord, AgentUpdate, ApprovalRecord, AuditEntry, ChannelRecord, ContactPayload, EmailMeta, FactPayload, NewApproval, NewAttachment,
+  OnboardingQuestion, OnboardingSession, OutboxItem, Store, StoredMessage, UpdateKind, UpdateStatus,
 } from './types.js';
 import type { ChannelType } from '../channels/types.js';
 
@@ -22,6 +23,10 @@ export class MemoryStore implements Store {
   channels: ChannelRecord[] = [];
   agents: MemoryAgent[] = [];
   people: (MemoryPerson & { clientId: string })[] = [];
+  sessions: OnboardingSession[] = [];
+  updates: AgentUpdate[] = [];
+  /** Profile versions written through appendKnowledge, for tests. */
+  knowledgeVersions: { agentId: string; knowledge: string; actor: string; note: string }[] = [];
   conversations: Conv[] = [];
   messages: Msg[] = [];
   approvals: Approval[] = [];
@@ -103,7 +108,7 @@ export class MemoryStore implements Store {
 
   async loadAgent(clientId: string, agentId: string) {
     const a = this.agents.find((x) => x.id === agentId && x.clientId === clientId);
-    return a ? { clientName: a.clientName, timezone: a.timezone, template: a.template, config: a.config, knowledge: a.knowledge } : null;
+    return a ? { clientName: a.clientName, timezone: a.timezone, template: a.template, config: a.config, knowledge: a.knowledge, status: a.status ?? 'active' } : null;
   }
   async findSender(clientId: string, address: string) {
     const p = this.people.find((x) => x.clientId === clientId && isPerson(x, address));
@@ -177,5 +182,58 @@ export class MemoryStore implements Store {
   async markOutboxFailed(id: string, error: string, retry: boolean) {
     const o = this.outbox.find((x) => x.id === id);
     if (o) Object.assign(o, { status: retry ? 'pending' : 'failed', error, sendAfter: new Date(this.now().getTime() + 300_000) });
+  }
+
+  async activeSession(clientId: string, agentId: string, address: string) {
+    return this.sessions.find((x) => x.clientId === clientId && x.agentId === agentId && x.status === 'active'
+      && x.address.toLowerCase() === address.toLowerCase()) ?? null;
+  }
+  async createSession(s: { clientId: string; agentId: string; address: string; channelType: ChannelType; questions: OnboardingQuestion[] }) {
+    if (await this.activeSession(s.clientId, s.agentId, s.address)) throw new Error('duplicate key: an onboarding session is already active');
+    const session: OnboardingSession = { ...s, id: randomUUID(), covered: [], status: 'active', startedAt: this.now() };
+    this.sessions.push(session);
+    return session;
+  }
+  async markCovered(sessionId: string, questionIds: string[]) {
+    const x = this.sessions.find((y) => y.id === sessionId);
+    if (x) x.covered = [...new Set([...x.covered, ...questionIds])];
+  }
+  async setSessionStatus(sessionId: string, status: 'submitted' | 'cancelled') {
+    const x = this.sessions.find((y) => y.id === sessionId);
+    if (x) x.status = status;
+  }
+  async createUpdate(u: { clientId: string; agentId: string; sessionId: string | null; proposedBy: string; kind: UpdateKind; payload: FactPayload | ContactPayload; status: 'staged' | 'pending' }) {
+    const update: AgentUpdate = { ...u, id: randomUUID(), approvalId: null, createdAt: new Date(this.tick()) };
+    this.updates.push(update);
+    return update;
+  }
+  async listUpdates(clientId: string, f: { ids?: string[]; sessionId?: string; status?: UpdateStatus }) {
+    return this.updates.filter((x) => x.clientId === clientId && (!f.ids || f.ids.includes(x.id))
+      && (!f.sessionId || x.sessionId === f.sessionId) && (!f.status || x.status === f.status));
+  }
+  async setUpdates(clientId: string, ids: string[], change: { status: UpdateStatus; approvalId?: string; decidedBy?: string }) {
+    for (const x of this.updates) {
+      if (x.clientId !== clientId || !ids.includes(x.id)) continue;
+      x.status = change.status;
+      if (change.approvalId) x.approvalId = change.approvalId;
+    }
+  }
+  async appendKnowledge(clientId: string, agentId: string, text: string, actor: string, note: string) {
+    const a = this.agents.find((x) => x.id === agentId && x.clientId === clientId);
+    if (!a) return;
+    a.knowledge = a.knowledge ? `${a.knowledge.trimEnd()}\n\n${text}` : text;
+    this.knowledgeVersions.push({ agentId, knowledge: a.knowledge, actor, note });
+  }
+  async addClientPerson(clientId: string, p: { name: string; phone: string | null; email: string | null; role: string; notes: string | null }) {
+    const existing = this.people.find((x) => x.clientId === clientId && ((p.phone && x.phone === p.phone) || (p.email && isPerson(x, p.email))));
+    if (existing) {
+      if (!existing.roles.includes(p.role)) existing.roles.push(p.role);
+      existing.phone ??= p.phone;
+      existing.email ??= p.email;
+      return existing.id;
+    }
+    const id = randomUUID();
+    this.people.push({ id, clientId, name: p.name, phone: p.phone, email: p.email, roles: [p.role] });
+    return id;
   }
 }

@@ -1,6 +1,15 @@
 import type pg from 'pg';
 import type { ChannelType } from '../channels/types.js';
-import type { ApprovalRecord, AuditEntry, ChannelRecord, InboundRecord, OutboundRecord, OutboxItem, Store } from './types.js';
+import type { AgentUpdate, ApprovalRecord, AuditEntry, ChannelRecord, InboundRecord, OnboardingSession, OutboundRecord, OutboxItem, Store } from './types.js';
+
+const toSession = (r: any): OnboardingSession => ({
+  id: r.id, clientId: r.client_id, agentId: r.agent_id, address: r.address, channelType: r.channel_type,
+  questions: r.questions, covered: r.covered, status: r.status, startedAt: r.started_at,
+});
+const toUpdate = (r: any): AgentUpdate => ({
+  id: r.id, clientId: r.client_id, agentId: r.agent_id, sessionId: r.session_id, proposedBy: r.proposed_by,
+  kind: r.kind, payload: r.payload, status: r.status, approvalId: r.approval_id, createdAt: r.created_at,
+});
 
 const CHANNEL_COLUMNS = `ch.id, ch.client_id, c.slug AS client_slug, ch.agent_id, a.slug AS agent_slug,
                 ch.type, ch.address, ch.provider, ch.provider_ref`;
@@ -38,13 +47,13 @@ export function createPgStore(pool: pg.Pool): Store {
   return {
     async loadAgent(clientId, agentId) {
       const { rows } = await pool.query(
-        `SELECT c.legal_name, c.timezone, a.template, a.config, a.knowledge
+        `SELECT c.legal_name, c.timezone, a.template, a.config, a.knowledge, a.status
            FROM agents a JOIN clients c ON c.id = a.client_id
           WHERE a.id = $1 AND a.client_id = $2`,
         [agentId, clientId],
       );
       const r = rows[0];
-      return r ? { clientName: r.legal_name, timezone: r.timezone, template: r.template, config: r.config, knowledge: r.knowledge } : null;
+      return r ? { clientName: r.legal_name, timezone: r.timezone, template: r.template, config: r.config, knowledge: r.knowledge, status: r.status } : null;
     },
 
     async findSender(clientId, address) {
@@ -348,6 +357,118 @@ export function createPgStore(pool: pg.Pool): Store {
         action,
         detail,
       ]);
+    },
+
+    async activeSession(clientId, agentId, address) {
+      const { rows } = await pool.query(
+        `SELECT * FROM onboarding_sessions WHERE client_id = $1 AND agent_id = $2 AND lower(address) = lower($3) AND status = 'active'`,
+        [clientId, agentId, address],
+      );
+      return rows[0] ? toSession(rows[0]) : null;
+    },
+
+    async createSession({ clientId, agentId, address, channelType, questions }) {
+      const { rows } = await pool.query(
+        `INSERT INTO onboarding_sessions (client_id, agent_id, address, channel_type, questions) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+        [clientId, agentId, address, channelType, JSON.stringify(questions)],
+      );
+      return toSession(rows[0]);
+    },
+
+    async markCovered(sessionId, questionIds) {
+      if (!questionIds.length) return;
+      await pool.query(
+        `UPDATE onboarding_sessions SET covered = ARRAY(SELECT DISTINCT unnest(covered || $2::text[])) WHERE id = $1`,
+        [sessionId, questionIds],
+      );
+    },
+
+    async setSessionStatus(sessionId, status) {
+      await pool.query(`UPDATE onboarding_sessions SET status = $2, finished_at = now() WHERE id = $1`, [sessionId, status]);
+    },
+
+    async createUpdate({ clientId, agentId, sessionId, proposedBy, kind, payload, status }) {
+      const { rows } = await pool.query(
+        `INSERT INTO agent_updates (client_id, agent_id, session_id, proposed_by, kind, payload, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [clientId, agentId, sessionId, proposedBy, kind, payload, status],
+      );
+      return toUpdate(rows[0]);
+    },
+
+    async listUpdates(clientId, { ids, sessionId, status }) {
+      const { rows } = await pool.query(
+        `SELECT * FROM agent_updates
+          WHERE client_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2)) AND ($3::uuid IS NULL OR session_id = $3)
+            AND ($4::text IS NULL OR status = $4)
+          ORDER BY created_at, id`,
+        [clientId, ids ?? null, sessionId ?? null, status ?? null],
+      );
+      return rows.map(toUpdate);
+    },
+
+    async setUpdates(clientId, ids, { status, approvalId, decidedBy }) {
+      if (!ids.length) return;
+      await pool.query(
+        `UPDATE agent_updates SET status = $3, approval_id = COALESCE($4, approval_id), decided_by = COALESCE($5, decided_by),
+                decided_at = CASE WHEN $3 IN ('applied', 'rejected', 'expired') THEN now() ELSE decided_at END
+          WHERE client_id = $1 AND id = ANY($2)`,
+        [clientId, ids, status, approvalId ?? null, decidedBy ?? null],
+      );
+    },
+
+    async appendKnowledge(clientId, agentId, text, actor, note) {
+      const db = await pool.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query(`SELECT set_config('rallycrew.actor', $1, true), set_config('rallycrew.note', $2, true)`, [actor, note]);
+        await db.query(
+          `UPDATE agents SET knowledge = CASE WHEN knowledge = '' THEN $3 ELSE rtrim(knowledge) || E'\n\n' || $3 END
+            WHERE id = $1 AND client_id = $2`,
+          [agentId, clientId, text],
+        );
+        await db.query('COMMIT');
+      } catch (err) {
+        await db.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        db.release();
+      }
+    },
+
+    async addClientPerson(clientId, { name, phone, email, role, notes }) {
+      const db = await pool.connect();
+      try {
+        await db.query('BEGIN');
+        const found = await db.query<{ id: string }>(
+          `SELECT id FROM people WHERE ($1::text IS NOT NULL AND phone = $1) OR ($2::text IS NOT NULL AND (lower(email) = lower($2) OR lower($2) = ANY(other_emails)))
+            ORDER BY (phone = $1) DESC NULLS LAST LIMIT 1`,
+          [phone, email],
+        );
+        let id = found.rows[0]?.id;
+        if (!id) {
+          id = (await db.query<{ id: string }>(`INSERT INTO people (name, phone, email) VALUES ($1, $2, lower($3)) RETURNING id`, [name, phone, email])).rows[0].id;
+        } else {
+          // Fill in what we didn't have; never overwrite an existing phone, email or name.
+          await db.query(
+            `UPDATE people SET phone = COALESCE(phone, $2), email = COALESCE(email, lower($3)) WHERE id = $1
+               AND NOT EXISTS (SELECT 1 FROM people o WHERE o.id <> $1 AND (o.phone = $2 OR lower(o.email) = lower($3)))`,
+            [id, phone, email],
+          );
+        }
+        await db.query(
+          `INSERT INTO client_people (client_id, person_id, role, metadata) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (client_id, person_id, role) DO UPDATE SET metadata = client_people.metadata || EXCLUDED.metadata`,
+          [clientId, id, role, notes ? { notes } : {}],
+        );
+        await db.query('COMMIT');
+        return id;
+      } catch (err) {
+        await db.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        db.release();
+      }
     },
   };
 }

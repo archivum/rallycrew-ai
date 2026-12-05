@@ -1,0 +1,130 @@
+// Onboarding: an agent interviews a client's point of contact, by text or email.
+//   npm run onboard -- questions [template]            print the built-in questions (core + template)
+//   npm run onboard -- start <client> --person <phone|email> --via sms|email [--questions file.md] [--agent pm]
+//   npm run onboard -- status <client>
+//   npm run onboard -- cancel <client> --person <phone|email>
+//   npm run onboard -- golive <client> --person <phone|email> [--roles owner,approver]
+// `start` is the only thing that contacts a client. What they say is collected and
+// sent to the client's approver as one YES/NO batch before anything is saved.
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+import { loadConfig } from '../src/config.js';
+import { createPgStore } from '../src/store/pg.js';
+import { buildSendMessage } from '../src/wiring.js';
+import { deliver } from '../src/delivery.js';
+import { parseAgentConfig } from '../src/agent/config.js';
+import { displayName } from '../src/approvals/service.js';
+import { describeUpdate } from '../src/learning/updates.js';
+import { buildQuestionList, CORE_QUESTIONS, parseClientQuestions, TEMPLATE_QUESTIONS } from '../src/onboarding/questions.js';
+import type { ChannelType } from '../src/channels/types.js';
+
+const argv = process.argv.slice(2);
+const flag = (name: string) => {
+  const i = argv.indexOf(`--${name}`);
+  if (i < 0) return undefined;
+  const v = argv[i + 1];
+  argv.splice(i, 2);
+  return v;
+};
+const fail = (msg: string): never => { console.error(msg); process.exit(1); };
+
+const person = flag('person');
+const via = flag('via') as ChannelType | undefined;
+const questionsFile = flag('questions');
+const agentSlug = flag('agent');
+const rolesFlag = flag('roles');
+const [cmd, clientSlug] = argv;
+
+if (cmd === 'questions') {
+  const template = clientSlug ?? 'property_manager';
+  for (const q of [...CORE_QUESTIONS, ...(TEMPLATE_QUESTIONS[template] ?? [])]) {
+    console.log(`[${q.id}]${q.required ? '' : ' (optional)'} ${q.question}`);
+  }
+  console.log('\nClient-specific questions go in a markdown file, one "- question" per line; prefix "(optional)" if needed.');
+  process.exit(0);
+}
+if (!cmd || !clientSlug) fail('Usage: npm run onboard -- questions|start|status|cancel|golive <client> ...');
+
+const config = loadConfig();
+const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 2 });
+const store = createPgStore(pool);
+try {
+  const agentRow = (await pool.query<{ id: string; client_id: string; slug: string; template: string; config: unknown; status: string; legal_name: string; timezone: string }>(
+    `SELECT a.id, a.client_id, a.slug, a.template, a.config, a.status, c.legal_name, c.timezone
+       FROM agents a JOIN clients c ON c.id = a.client_id
+      WHERE c.slug = $1 AND ($2::text IS NULL OR a.slug = $2) ORDER BY a.created_at LIMIT 1`,
+    [clientSlug, agentSlug ?? null],
+  )).rows[0] ?? fail(`No agent for client ${clientSlug}${agentSlug ? ` with slug ${agentSlug}` : ''}`);
+  const clientId = agentRow.client_id;
+  const persona = parseAgentConfig(agentRow.config).persona_name ?? 'your assistant';
+
+  if (cmd === 'start') {
+    if (!person || !via) fail('Usage: start <client> --person <phone|email> --via sms|email [--questions file.md]');
+    if (via !== 'sms' && via !== 'email') fail('--via must be sms or email');
+    if (via === 'sms' && !person!.startsWith('+')) fail('For --via sms, --person must be a phone number like +16475551234');
+    if (via === 'email' && !person!.includes('@')) fail('For --via email, --person must be an email address');
+    const who = await store.findSender(clientId, person!) ?? fail(`${person} isn't one of ${clientSlug}'s people yet. Add them first: npm run people -- add ${clientSlug} "Name" <phone> staff`);
+    const channel = await store.findAgentChannel(clientId, agentRow.id, via!) ?? fail(`${clientSlug}.${agentRow.slug} has no ${via} channel`);
+    if (await store.activeSession(clientId, agentRow.id, person!)) fail(`An onboarding with ${person} is already in progress (see: onboard -- status ${clientSlug})`);
+
+    const clientQuestions = questionsFile ? parseClientQuestions(readFileSync(questionsFile, 'utf8')) : [];
+    const questions = buildQuestionList(agentRow.template, clientQuestions);
+    const name = displayName(who.name, person!);
+    const first = name.startsWith('+') || name.includes('@') ? '' : ` ${name.split(' ')[0]}`;
+    const intro = `it's ${persona}, the new assistant for ${agentRow.legal_name}. I'll be answering tenant and guest messages, and I'll check with you before anything important.`;
+    const ask = `To get set up I have a few quick questions. It takes about 10 minutes, and you can stop and pick up anytime. Reply whenever you're ready.`;
+    const body = via === 'email'
+      ? `Hi${first},\n\nThis is ${intro.replace(/^it's /, '')}\n\n${ask}\n\n${persona}\n${agentRow.legal_name}`
+      : `Hi${first}, ${intro} ${ask}`;
+
+    const session = await store.createSession({ clientId, agentId: agentRow.id, address: person!, channelType: via!, questions });
+    const conversationId = await store.ensureConversation(channel, person!);
+    const sendMessage = buildSendMessage(config);
+    const result = await deliver({ store, sendMessage }, {
+      channel, conversationId, to: person!, body, reason: 'onboarding_welcome', timezone: agentRow.timezone,
+      quietHoursGraceMinutes: 0, subject: `Getting set up with ${persona}`,
+      debugLabel: `${persona} → onboarding`,
+    });
+    await store.audit({ clientId, agentId: agentRow.id, action: 'onboarding_started', detail: { session_id: session.id, address: person, via, questions: questions.length } });
+    console.log(`Onboarding started with ${name} by ${via}: ${questions.length} questions (${clientQuestions.length} client-specific).`);
+    console.log(result.sent ? 'Welcome message sent.' : `It's quiet hours: the welcome goes out ${result.local}.`);
+  } else if (cmd === 'status') {
+    const { rows } = await pool.query(
+      `SELECT * FROM onboarding_sessions WHERE client_id = $1 ORDER BY started_at DESC LIMIT 10`, [clientId],
+    );
+    if (!rows.length) console.log(`No onboarding sessions for ${clientSlug}.`);
+    for (const s of rows) {
+      const qs = s.questions as { id: string; required: boolean }[];
+      const req = qs.filter((q) => q.required);
+      const covered = new Set<string>(s.covered);
+      console.log(`\n${s.address} via ${s.channel_type}: ${s.status}, started ${s.started_at.toISOString().slice(0, 16).replace('T', ' ')}`);
+      console.log(`  covered ${qs.filter((q) => covered.has(q.id)).length}/${qs.length} (required ${req.filter((q) => covered.has(q.id)).length}/${req.length})`);
+      const missing = req.filter((q) => !covered.has(q.id)).map((q) => q.id);
+      if (missing.length) console.log(`  still to cover: ${missing.join(', ')}`);
+      for (const u of await store.listUpdates(clientId, { sessionId: s.id })) console.log(`  [${u.status}] ${describeUpdate(u)}`);
+    }
+  } else if (cmd === 'cancel') {
+    if (!person) fail('Usage: cancel <client> --person <phone|email>');
+    const s = await store.activeSession(clientId, agentRow.id, person!) ?? fail(`No onboarding in progress with ${person}`);
+    const staged = await store.listUpdates(clientId, { sessionId: s.id, status: 'staged' });
+    await store.setUpdates(clientId, staged.map((u) => u.id), { status: 'rejected', decidedBy: 'cancelled' });
+    await store.setSessionStatus(s.id, 'cancelled');
+    await store.audit({ clientId, agentId: agentRow.id, action: 'onboarding_cancelled', detail: { session_id: s.id, address: person, discarded: staged.length } });
+    console.log(`Cancelled. ${staged.length} unsaved item(s) discarded. Nothing was sent.`);
+  } else if (cmd === 'golive') {
+    if (!person) fail('Usage: golive <client> --person <phone|email> [--roles owner,approver]');
+    const who = await store.findSender(clientId, person!) ?? fail(`${person} isn't one of ${clientSlug}'s people`);
+    const roles = (rolesFlag ?? 'owner,approver').split(',').map((r) => r.trim()).filter(Boolean);
+    for (const r of roles) if (!['owner', 'approver', 'staff'].includes(r)) fail(`golive gives owner, approver or staff, not ${r}`);
+    const phone = person!.startsWith('+') ? person! : null;
+    const email = person!.includes('@') ? person! : null;
+    for (const role of roles) await store.addClientPerson(clientId, { name: who.name ?? person!, phone, email, role, notes: null });
+    await pool.query(`UPDATE agents SET status = 'active' WHERE id = $1 AND client_id = $2`, [agentRow.id, clientId]);
+    await store.audit({ clientId, agentId: agentRow.id, action: 'agent_golive', detail: { person, roles, previous_status: agentRow.status } });
+    console.log(`${clientSlug}.${agentRow.slug} is live. ${displayName(who.name, person!)} is now ${roles.join(' + ')}. Nothing was sent.`);
+  } else {
+    fail(`Unknown command ${cmd}`);
+  }
+} finally {
+  await pool.end();
+}

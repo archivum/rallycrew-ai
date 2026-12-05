@@ -11,10 +11,18 @@ export function createSendMessage(adapters: Partial<Record<ChannelType, SendMess
   };
 }
 
-/** When enabled, prefixes each outgoing text with its debug label, e.g. "[Kira → guest] ...". */
-export function withDebugLabels(send: SendMessage, enabled: boolean): SendMessage {
-  if (!enabled) return send;
-  return (msg) => send(msg.debugLabel ? { ...msg, body: `[${msg.debugLabel}] ${msg.body}` } : msg);
+/**
+ * When enabled, prefixes each outgoing message with its debug label, e.g. "[Kira → guest] ...".
+ * With `only`, labels go just to those addresses (the Rally Crew team testing), so clients
+ * never see them.
+ */
+export function withDebugLabels(send: SendMessage, enabled: boolean, only: string[] = []): SendMessage {
+  if (!enabled && only.length === 0) return send;
+  const allow = new Set(only.map((a) => a.trim().toLowerCase()).filter(Boolean));
+  return (msg) => {
+    const labelled = msg.debugLabel && (allow.size === 0 || allow.has(msg.to.toLowerCase()));
+    return send(labelled ? { ...msg, body: `[${msg.debugLabel}] ${msg.body}` } : msg);
+  };
 }
 
 /** The role to show for a person in debug labels. */
