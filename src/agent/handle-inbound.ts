@@ -42,7 +42,7 @@ export type RunResult = 'done' | 'superseded';
 const MAX_TURNS = 4;
 const HISTORY_LIMIT = 20;
 const NUDGE =
-  '[Platform notice, not from the sender] Nothing was sent: plain text never reaches the sender. Respond now by calling reply (to answer or ask a question) or escalate_to_owner.';
+  '[Platform notice, not from the sender] Nothing was sent: plain text never reaches the sender. Respond now by calling reply (to answer or ask a question), escalate_to_owner, or no_reply if the message truly needs no answer.';
 const GENERIC_HOLDING = 'Thanks for your message. Let me look into this and get back to you shortly.';
 
 // Models that accept server-side refusal fallbacks (`fallbacks: "default"`).
@@ -144,6 +144,11 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       superseded = true;
       return 'Not sent: the sender texted again. End your turn.';
     }
+    if (call.name === 'no_reply') {
+      await store.audit({ clientId: channel.clientId, agentId: channel.agentId, conversationId: job.conversationId, action: 'no_reply', detail: { reason: call.input.reason, in_reply_to: job.messageSid } });
+      responded = true;
+      return 'Nothing sent. End your turn now.';
+    }
     if (call.name === 'reply') {
       await sendToSender(call.input.text, 'reply');
     } else if (call.name === 'request_approval') {
@@ -186,7 +191,9 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       log.info({ client_id: channel.clientId, attachments: files.length }, 'attachments sent to the model');
     }
 
-    const permitted = allowedTools(agentRow.template, config.tools);
+    const permitted = [...allowedTools(agentRow.template, config.tools)];
+    // Every agent may stay quiet when a message needs no answer (a bare "thanks" or "hi" after its intro).
+    permitted.push('no_reply');
     if (session) permitted.push('remember', 'complete_onboarding');
     const tools = AGENT_TOOLS.filter((t) => permitted.includes(t.name));
     const pending = (await store.pendingApprovalsForConversation(channel.clientId, job.conversationId))

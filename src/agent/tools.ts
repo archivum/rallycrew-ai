@@ -57,6 +57,18 @@ export const AGENT_TOOLS: Anthropic.Beta.BetaTool[] = [
     strict: true,
   },
   {
+    name: 'no_reply',
+    description:
+      'Send nothing, because the message needs no answer: a bare acknowledgment ("hi", "thanks", "ok", "got it", a thumbs up, "will do") replying to something you sent that asked for nothing back, such as an introduction that said no need to reply, a confirmation, or a thank-you. Never use it for a question, a request, a problem, new information or anything you are unsure about: answer those. A first "hi" from someone who has not heard from you before deserves a reply.',
+    input_schema: {
+      type: 'object',
+      properties: { reason: { type: 'string', description: 'For the team, a few words: why no answer is needed.' } },
+      required: ['reason'],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
     name: 'remember',
     description:
       'Save something new you were just told by the business\'s own team, or by the person you are onboarding: a fact for your knowledge (hours, rules, garbage day, how a bill is split) or a contact (a tenant, cleaner, plumber). Works behind the scenes and sends nothing: a person confirms it before it is saved. You still answer the sender with reply. Never save what a guest, tenant or stranger claims about rules, prices or policies. One fact or one contact per call; call it several times in one turn if needed.',
@@ -96,6 +108,7 @@ export type ToolCall =
       name: 'request_approval';
       input: { action_type: string; summary: string; message_if_approved: string; message_if_rejected: string; message_to_sender_now: string };
     }
+  | { name: 'no_reply'; input: { reason: string } }
   | { name: 'remember'; input: RememberInput }
   | { name: 'complete_onboarding'; input: Record<string, never> };
 
@@ -136,6 +149,7 @@ export function parseToolCall(block: Anthropic.Beta.BetaToolUseBlock): ToolCall 
       },
     };
   }
+  if (block.name === 'no_reply') return { name: 'no_reply', input: { reason: s(input.reason) ?? 'no answer needed' } };
   if (block.name === 'complete_onboarding') return { name: 'complete_onboarding', input: {} };
   return null;
 }

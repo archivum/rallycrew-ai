@@ -392,13 +392,13 @@ export function createPgStore(pool: pg.Pool): Store {
       }
     },
 
-    async recordOutbound({ clientId, conversationId, body, providerMessageId, at }: OutboundRecord) {
+    async recordOutbound({ clientId, conversationId, body, providerMessageId, at, metadata }: OutboundRecord) {
       await pool.query(
         `WITH m AS (
-           INSERT INTO messages (client_id, conversation_id, direction, body, provider_message_id, created_at)
-           VALUES ($1, $2, 'out', $3, $4, COALESCE($5, now())))
+           INSERT INTO messages (client_id, conversation_id, direction, body, provider_message_id, created_at, metadata)
+           VALUES ($1, $2, 'out', $3, $4, COALESCE($5, now()), $6))
          UPDATE conversations SET last_message_at = now() WHERE id = $2 AND client_id = $1`,
-        [clientId, conversationId, body, providerMessageId, at ?? null],
+        [clientId, conversationId, body, providerMessageId, at ?? null, metadata ?? {}],
       );
     },
 

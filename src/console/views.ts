@@ -1,137 +1,444 @@
-// Console pages: plain server-rendered HTML, built for a phone. Every value is escaped.
+// Console pages: server-rendered HTML, one stylesheet, a few lines of script.
+// Desktop: sidebar + list + conversation. Phone: list and conversation as separate screens.
+// Every value from the database is escaped with esc().
 import { esc } from '../channels/persona.js';
 import { describeUpdate } from '../learning/updates.js';
-import type { InboxRow, Timeline, TimelineItem, TodayData } from './repo.js';
+import type { InboxRow, Timeline, TimelineEvent, TimelineMessage, TimelineUpdate, TodayData } from './repo.js';
 
+// ---------- icons (24px stroke icons, inline so there is nothing to load) ----------
+const PATHS: Record<string, string> = {
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/>',
+  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  check: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  x: '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
+  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  back: '<polyline points="15 18 9 12 15 6"/>',
+  pause: '<circle cx="12" cy="12" r="10"/><line x1="10" y1="15" x2="10" y2="9"/><line x1="14" y1="15" x2="14" y2="9"/>',
+  minus: '<circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+};
+export const ic = (name: string) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] ?? ''}</svg>`;
+
+// ---------- styles ----------
 const CSS = `
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1f2328;--mute:#656d76;--line:#e3e6ea;--in:#fff;--out:#dff3e4;--acc:#0b6bcb;--warn:#b35900}
-*{box-sizing:border-box}body{margin:0;font:15px/1.45 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:var(--acc);text-decoration:none}header{position:sticky;top:0;z-index:2;background:#111827;color:#fff;padding:12px 14px;display:flex;gap:14px;align-items:center}
-header a{color:#cbd5e1;font-size:14px}header a.on{color:#fff;font-weight:600}header .t{font-weight:700;color:#fff;margin-right:auto}
-main{max-width:760px;margin:0 auto;padding:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
-.row{display:block;color:inherit}.row .top{display:flex;justify-content:space-between;gap:8px}.who{font-weight:600}.mute{color:var(--mute);font-size:13px}
-.snip{color:var(--mute);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.badges{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
-.b{font-size:12px;border-radius:999px;padding:2px 8px;background:#eef1f4}.b.w{background:#fff1e0;color:var(--warn)}
-.filters{display:flex;gap:8px;margin:0 0 10px;flex-wrap:wrap}.filters a{background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;color:var(--ink)}.filters a.on{background:#111827;color:#fff}
-.msg{max-width:86%;margin:8px 0;padding:9px 11px;border-radius:14px;border:1px solid var(--line);white-space:pre-wrap;word-wrap:break-word}
-.msg.in{background:var(--in);margin-right:auto;border-top-left-radius:4px}.msg.out{background:var(--out);margin-left:auto;border-top-right-radius:4px}
-.meta{font-size:12px;color:var(--mute);margin-top:4px}.ev{font-size:13px;color:var(--mute);text-align:center;margin:10px 4px}
-.ev span{background:#eceff3;border-radius:8px;padding:4px 8px;display:inline-block}.fb{font-size:13px;margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff6e5}
-details{margin-top:6px}summary{cursor:pointer;font-size:13px;color:var(--acc)}textarea,input[type=email]{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;margin:6px 0}
-button{font:inherit;background:#111827;color:#fff;border:0;border-radius:8px;padding:8px 12px}button.ghost{background:#eef1f4;color:var(--ink)}
-h2{font-size:16px;margin:16px 0 8px}.att{display:block;font-size:13px;margin-top:4px}
+:root{--bg:#f5f6f8;--surface:#fff;--sunk:#f0f2f5;--line:#e4e7ec;--line2:#eef0f3;--ink:#101828;--ink2:#344054;--mute:#667085;--faint:#98a2b3;
+--accent:#2563eb;--accent-soft:#eff4ff;--me:#2563eb;--warn:#b54708;--warn-soft:#fffaeb;--bad:#b42318;--bad-soft:#fef3f2;--ok:#067647;--ok-soft:#ecfdf3;--violet:#5925dc;--violet-soft:#f4f3ff;
+--side:232px;--list:380px;--r:10px;--sh:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08)}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}button{font:inherit;cursor:pointer}
+.ic{width:16px;height:16px;flex:none;vertical-align:-3px}
+.shell{display:flex;height:100vh;height:100dvh}
+.side{width:var(--side);flex:none;background:#0b1220;color:#cbd5e1;display:flex;flex-direction:column;padding:18px 12px}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px;color:#fff;font-weight:650;letter-spacing:-.01em}
+.brand .logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#22c55e,#16a34a);display:grid;place-items:center;font-size:12px;font-weight:800;color:#052e16}
+.brand small{display:block;font-weight:500;color:#64748b;font-size:12px;margin-top:-2px}
+.nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:#cbd5e1;font-weight:500;margin-bottom:2px}
+.nav a:hover{background:#111a2e}.nav a.on{background:#1e293b;color:#fff}
+.nav .count{margin-left:auto;background:#b54708;color:#fff;border-radius:999px;font-size:11px;padding:0 7px;line-height:18px}
+.side .foot{margin-top:auto;border-top:1px solid #1e293b;padding:12px 8px 0;font-size:12px;color:#94a3b8;word-break:break-all}
+.side .foot button{margin-top:8px;display:flex;align-items:center;gap:8px;background:none;border:0;color:#cbd5e1;padding:0}
+.main{flex:1;min-width:0;display:flex}
+.list{width:var(--list);flex:none;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.lhead{padding:16px 16px 12px;border-bottom:1px solid var(--line2)}
+.lhead h1{font-size:18px;margin:0 0 10px;letter-spacing:-.01em}
+.seg{display:inline-flex;background:var(--sunk);border-radius:8px;padding:2px;gap:2px}
+.seg a{padding:4px 10px;border-radius:6px;color:var(--ink2);font-size:13px;font-weight:500}.seg a.on{background:var(--surface);box-shadow:var(--sh);color:var(--ink)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chips a{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 9px;color:var(--ink2)}.chips a.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.rows{overflow:auto;flex:1}
+.row{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line2);color:inherit}
+.row:hover{background:#f9fafb}.row.on{background:var(--accent-soft)}
+.row .body{flex:1;min-width:0}.row .top{display:flex;align-items:baseline;gap:8px}
+.row .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .time{margin-left:auto;color:var(--faint);font-size:12px;white-space:nowrap}
+.row .sub{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:12px;margin-top:1px}.row .sub .ic{width:13px;height:13px;vertical-align:0}
+.row .snip{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.flags{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:500;border-radius:999px;padding:1px 8px;background:var(--sunk);color:var(--ink2);white-space:nowrap}
+.pill .ic{width:12px;height:12px;vertical-align:0}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}.pill.bad{background:var(--bad-soft);color:var(--bad)}.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.violet{background:var(--violet-soft);color:var(--violet)}.pill.blue{background:var(--accent-soft);color:var(--accent)}
+.av{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:13px;font-weight:600;color:#fff;background-size:cover;background-position:center}
+.av.sm{width:28px;height:28px;font-size:11px}
+.detail{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+.empty{margin:auto;padding:40px 20px;text-align:center;color:var(--mute)}.empty .ic{width:36px;height:36px;color:var(--faint);margin-bottom:8px;display:block;margin-inline:auto}
+.dhead{background:var(--surface);border-bottom:1px solid var(--line);padding:14px 20px 0}
+.who{display:flex;align-items:center;gap:12px}.who h2{margin:0;font-size:17px;letter-spacing:-.01em}
+.contact{display:flex;gap:4px 14px;flex-wrap:wrap;color:var(--mute);font-size:12.5px;margin-top:2px}.contact span{display:inline-flex;align-items:center;gap:5px}.contact .ic{width:13px;height:13px;vertical-align:0}
+.back{display:none;color:var(--ink2);margin-right:2px}.back .ic{width:22px;height:22px}
+.tabs{display:flex;gap:4px;margin-top:12px}
+.tabs a{display:flex;align-items:center;gap:7px;padding:9px 12px;color:var(--mute);font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a.on{color:var(--ink);border-color:var(--accent)}.tabs .n{font-size:11px;background:var(--sunk);color:var(--ink2);border-radius:999px;padding:0 7px}
+.pane{flex:1;overflow:auto;padding:20px}
+.wrap{max-width:760px;margin:0 auto}
+.day{text-align:center;margin:18px 0 10px;font-size:11.5px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
+.msg{display:flex;flex-direction:column;margin:2px 0}.msg.out{align-items:flex-end}.msg.in{align-items:flex-start}
+.who-l{font-size:12px;color:var(--mute);margin:10px 6px 3px;font-weight:500}
+.bub{max-width:min(78%,520px);padding:8px 12px;border-radius:18px;white-space:pre-wrap;word-wrap:break-word;line-height:1.4;font-size:14.5px}
+.msg.in .bub{background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:6px}
+.msg.out .bub{background:var(--me);color:#fff;border-bottom-right-radius:6px}
+.meta{font-size:11.5px;color:var(--faint);margin:3px 6px 0}
+.sys{display:flex;justify-content:center;margin:12px 0}
+.sys span{display:inline-flex;align-items:center;gap:6px;max-width:90%;font-size:12.5px;color:var(--ink2);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
+.sys.warn span{background:var(--warn-soft);border-color:#fedf89;color:var(--warn)}.sys.bad span{background:var(--bad-soft);border-color:#fecdca;color:var(--bad)}
+.att{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.18);color:inherit}
+.msg.in .att,.mail .att{background:var(--sunk);color:var(--ink2);margin-top:0}
+.fbk{font-size:12.5px;margin:4px 6px 0;padding:6px 10px;border-radius:8px;background:var(--warn-soft);color:var(--warn);max-width:520px}.fbk.teach{background:var(--violet-soft);color:var(--violet)}
+details.fb{margin:2px 6px 0}details.fb>summary{list-style:none;font-size:12px;color:var(--faint);cursor:pointer}details.fb>summary::-webkit-details-marker{display:none}
+details.fb>summary:hover,details.fb[open]>summary{color:var(--accent)}
+.fbform{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-top:6px;width:min(420px,86vw);box-shadow:var(--sh)}
+.fbform label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:4px}
+textarea,input[type=email]{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+textarea:focus,input:focus{outline:2px solid #bfd3fe;border-color:var(--accent)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:6px 12px;font-weight:500;font-size:13px}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}.btn.full{width:100%;justify-content:center;padding:10px}
+.fbform form+form{margin-top:12px;padding-top:12px;border-top:1px solid var(--line2)}.fbform .btn{margin-top:6px}
+.thread{margin-bottom:28px}.thread h3{font-size:15px;margin:0 0 2px;letter-spacing:-.01em}.thread .tm{color:var(--mute);font-size:12.5px;margin-bottom:10px}
+.mail{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px;box-shadow:var(--sh)}
+.mail.out{border-left:3px solid var(--me)}
+.mhead{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--line2)}
+.mhead .from{font-weight:600}.mhead .addr{color:var(--mute);font-weight:400;font-size:12.5px}.mhead .to{color:var(--mute);font-size:12.5px}
+.mhead .when{margin-left:auto;color:var(--faint);font-size:12px;white-space:nowrap;text-align:right}
+.mbody{padding:12px 14px;white-space:pre-wrap;word-wrap:break-word;line-height:1.55}
+.mbody details{margin-top:10px}.mbody summary{font-size:12px;color:var(--mute);cursor:pointer}.quoted{color:var(--mute);border-left:2px solid var(--line);padding-left:10px;margin-top:6px}
+.mfoot{padding:0 14px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.tl{position:relative;padding-left:32px}.tl:before{content:"";position:absolute;left:11px;top:6px;bottom:6px;width:2px;background:var(--line)}
+.ev{position:relative;margin-bottom:16px}.ev .dot{position:absolute;left:-32px;top:0;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);color:var(--ink2)}
+.ev .dot .ic{width:13px;height:13px;vertical-align:0}.ev.warn .dot{color:var(--warn);background:var(--warn-soft);border-color:#fedf89}.ev.bad .dot{color:var(--bad);background:var(--bad-soft);border-color:#fecdca}.ev.ok .dot{color:var(--ok);background:var(--ok-soft);border-color:#abefc6}.ev.violet .dot{color:var(--violet);background:var(--violet-soft);border-color:#d9d6fe}
+.ev .t{font-size:13.5px;color:var(--ink)}.ev .s{font-size:12px;color:var(--faint);margin-top:2px;display:flex;gap:8px;align-items:center}
+.page{flex:1;overflow:auto;padding:24px}.page h1{font-size:20px;margin:0 0 16px;letter-spacing:-.01em}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--sh)}
+.kpi .l{color:var(--mute);font-size:12.5px;font-weight:500;display:flex;align-items:center;gap:6px}.kpi .v{font-size:26px;font-weight:650;letter-spacing:-.02em;margin-top:4px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);margin-bottom:20px}
+.card>h2{font-size:14px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line2);display:flex;align-items:center;gap:8px}
+.item{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-bottom:1px solid var(--line2);color:inherit}.item:last-child{border-bottom:0}
+a.item:hover{background:#f9fafb}.item .t{font-weight:500}.item .s{color:var(--mute);font-size:12.5px}.item .r{margin-left:auto;text-align:right;color:var(--faint);font-size:12px;white-space:nowrap}
+.none{padding:16px;color:var(--mute);font-size:13px}
+.bar{height:6px;border-radius:999px;background:var(--sunk);overflow:hidden;margin-top:6px;width:160px}.bar i{display:block;height:100%;background:var(--accent)}
+.auth{min-height:100vh;display:grid;place-items:center;padding:20px}.auth .box{width:min(380px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px;box-shadow:var(--sh)}
+.auth .brand{color:var(--ink);padding:0 0 18px}.auth h1{font-size:18px;margin:0 0 6px}.auth p{color:var(--mute);margin:0 0 16px}
+.auth input{margin-bottom:10px;padding:10px 12px}
+.tabbar{display:none}
+@media (max-width:860px){
+  .side{display:none}.list{width:100%;border-right:0}
+  .has-detail .list{display:none}.no-detail .detail{display:none}
+  .back{display:inline-flex}.dhead{padding:10px 14px 0;position:sticky;top:0;z-index:2}.pane{padding:14px 12px}.page{padding:16px 14px 90px}
+  .tabbar{display:flex;position:fixed;bottom:0;left:0;right:0;background:rgba(255,255,255,.96);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-top:1px solid var(--line);padding:6px 0 calc(6px + env(safe-area-inset-bottom));z-index:5}
+  .tabbar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--mute)}.tabbar a.on{color:var(--accent)}.tabbar .ic{width:22px;height:22px}
+  .no-detail .rows{padding-bottom:70px}.has-detail .tabbar{display:none}
+  .shell{height:auto;min-height:100dvh}.main,.list,.detail{min-height:100dvh}.rows,.pane{overflow:visible}
+  .bub{max-width:84%}.tabs a{padding:9px 10px}
+}
 `;
 
-const CHANNEL_ICON: Record<string, string> = { sms: '💬', email: '✉️', whatsapp: '🟢' };
-
-export function layout(title: string, body: string, nav?: 'inbox' | 'today', opts: { refresh?: number } = {}): string {
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>${esc(title)}</title><meta name="robots" content="noindex"><meta name="theme-color" content="#111827">
-<link rel="manifest" href="/console/manifest.webmanifest"><link rel="apple-touch-icon" href="/console/icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
-${opts.refresh ? `<meta http-equiv="refresh" content="${opts.refresh}">` : ''}<style>${CSS}</style></head><body>
-${nav ? `<header><span class="t">Rally Crew</span><a href="/console" class="${nav === 'inbox' ? 'on' : ''}">Inbox</a><a href="/console/today" class="${nav === 'today' ? 'on' : ''}">Today</a><form method="post" action="/console/logout" style="margin:0"><button class="ghost" style="padding:4px 8px;font-size:13px">Sign out</button></form></header>` : ''}
-<main>${body}</main></body></html>`;
-}
+// ---------- helpers ----------
+const COLORS = ['#7c3aed', '#2563eb', '#0891b2', '#059669', '#d97706', '#dc2626', '#db2777', '#4f46e5'];
+export const initials = (name: string) => name.replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
+const colorOf = (key: string) => COLORS[[...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
+export const avatar = (name: string, opts: { photo?: string; small?: boolean } = {}) =>
+  `<span class="av${opts.small ? ' sm' : ''}" style="background-color:${colorOf(name)}${opts.photo ? `;background-image:url('${esc(opts.photo)}')` : ''}">${opts.photo ? '' : esc(initials(name))}</span>`;
 
 export function fmtTime(d: Date, tz: string, now = new Date()): string {
   const sameDay = d.toLocaleDateString('en-CA', { timeZone: tz }) === now.toLocaleDateString('en-CA', { timeZone: tz });
   return d.toLocaleString('en-US', { timeZone: tz, ...(sameDay ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
 }
+const clock = (d: Date, tz: string) => d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+function dayLabel(d: Date, tz: string, now = new Date()): string {
+  const key = (x: Date) => x.toLocaleDateString('en-CA', { timeZone: tz });
+  if (key(d) === key(now)) return 'Today';
+  if (key(d) === key(new Date(now.getTime() - 86_400_000))) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
+}
+const prettyPhone = (p: string) => { const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(p); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p; };
+const displayAddr = (a: string) => (a.startsWith('+') ? prettyPhone(a) : a);
+const channelName = (c: string) => ({ sms: 'Text', email: 'Email', whatsapp: 'WhatsApp' } as Record<string, string>)[c] ?? c;
+const channelIcon = (c: string) => (c === 'email' ? 'mail' : 'chat');
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
+/** Polls the page and reloads when it changed, unless someone is writing feedback. */
+const POLL = (ms: number) => `<script>
+setInterval(async()=>{if(document.hidden||document.querySelector('details[open] textarea,textarea:focus'))return;
+try{const t=await (await fetch(location.href,{credentials:'same-origin'})).text();const m=t.match(/<meta name="v" content="([^"]*)"/);
+if(m&&m[1]!==document.querySelector('meta[name=v]').content)location.reload()}catch(e){}},${ms});</script>`;
+
+// ---------- shell ----------
+type Nav = 'inbox' | 'overview';
+interface ShellOpts { nav: Nav; user: string; version: string; attention?: number; detail?: boolean; poll?: number; script?: string }
+
+function head(title: string, extra = ''): string {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${esc(title)} · Rally Crew</title><meta name="robots" content="noindex"><meta name="theme-color" content="#0b1220">
+<link rel="manifest" href="/console/manifest.webmanifest"><link rel="apple-touch-icon" href="/console/icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
+${extra}<style>${CSS}</style></head>`;
+}
+
+const BRAND = `<div class="brand"><span class="logo">RC</span><div>Rally Crew<small>Agent console</small></div></div>`;
+
+function shell(title: string, content: string, o: ShellOpts): string {
+  const navItem = (k: Nav, href: string, icon: string, label: string, count?: number) =>
+    `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}${count ? `<span class="count">${count}</span>` : ''}</a>`;
+  return `${head(title, `<meta name="v" content="${esc(o.version)}">`)}<body><div class="shell ${o.detail ? 'has-detail' : 'no-detail'}">
+<aside class="side">${BRAND}<nav class="nav">${navItem('inbox', '/console', 'inbox', 'Conversations')}${navItem('overview', '/console/today', 'grid', 'Overview', o.attention)}</nav>
+<div class="foot">${esc(o.user)}<form method="post" action="/console/logout"><button>${ic('out')}Sign out</button></form></div></aside>
+<div class="main">${content}</div>
+<nav class="tabbar"><a href="/console" class="${o.nav === 'inbox' ? 'on' : ''}">${ic('inbox')}Conversations</a><a href="/console/today" class="${o.nav === 'overview' ? 'on' : ''}">${ic('grid')}Overview</a></nav>
+</div>${o.poll ? POLL(o.poll) : ''}${o.script ?? ''}</body></html>`;
+}
+
+// ---------- sign-in ----------
 export function loginPage(opts: { sent?: boolean; error?: string } = {}): string {
-  const body = opts.sent
-    ? `<div class="card"><h2>Check your email</h2><p>If that address has access, a sign-in link is on its way. It works once, for 15 minutes.</p></div>`
-    : `<div class="card"><h2>Rally Crew console</h2>${opts.error ? `<p class="mute">${esc(opts.error)}</p>` : ''}
-<form method="post" action="/console/login"><input type="email" name="email" required placeholder="you@example.com" autocomplete="email"><button>Email me a sign-in link</button></form></div>`;
-  return layout('Sign in', body);
+  const inner = opts.sent
+    ? `<h1>Check your email</h1><p>If that address has access, a sign-in link is on its way. It works once, for 15 minutes.</p><a class="btn full" href="/console/login">Use a different email</a>`
+    : `<h1>Sign in</h1><p>${opts.error ? esc(opts.error) : "We'll email you a one-time sign-in link."}</p>
+<form method="post" action="/console/login"><input type="email" name="email" required placeholder="you@company.com" autocomplete="email"><button class="btn primary full">Email me a link</button></form>`;
+  return `${head('Sign in')}<body><div class="auth"><div class="box">${BRAND}${inner}</div></div></body></html>`;
 }
 
-/** The emailed link opens this; the POST (not the GET) signs in, so mail scanners can't burn the link. */
+/** The emailed link opens this; the POST (not the GET) signs in, so mail scanners can't use up the link. */
 export function confirmPage(token: string): string {
-  return layout('Sign in', `<div class="card"><h2>Sign in to Rally Crew</h2><form method="post" action="/console/auth"><input type="hidden" name="t" value="${esc(token)}"><button>Continue</button></form></div>`);
+  return `${head('Sign in')}<body><div class="auth"><div class="box">${BRAND}<h1>Sign in to Rally Crew</h1><p>Tap continue to finish signing in on this device.</p>
+<form method="post" action="/console/auth"><input type="hidden" name="t" value="${esc(token)}"><button class="btn primary full">Continue</button></form></div></div></body></html>`;
 }
 
+// ---------- conversation list ----------
+export interface ListOpts { attention: boolean; client?: string; clients: string[]; now?: Date; tz?: string; activeKey?: string }
 const needsAttention = (r: InboxRow) => r.pending > 0 || r.flags > 0 || r.escalations > 0 || r.held > 0;
 
-export function inboxPage(rows: InboxRow[], opts: { attention: boolean; client?: string; clients: string[]; now?: Date; tz?: string }): string {
-  const tz = opts.tz ?? 'America/Toronto';
-  const shown = rows.filter((r) => (!opts.attention || needsAttention(r)) && (!opts.client || r.clientSlug === opts.client));
-  const q = (attention: boolean, client?: string) => `/console?${new URLSearchParams({ ...(attention ? { attention: '1' } : {}), ...(client ? { client } : {}) })}`;
-  const filters = [
-    `<a href="${q(false, opts.client)}" class="${opts.attention ? '' : 'on'}">All</a>`,
-    `<a href="${q(true, opts.client)}" class="${opts.attention ? 'on' : ''}">Needs attention</a>`,
-    ...(opts.clients.length > 1 ? opts.clients.map((c) => `<a href="${q(opts.attention, opts.client === c ? undefined : c)}" class="${opts.client === c ? 'on' : ''}">${esc(c)}</a>`) : []),
-  ].join('');
-  const list = shown.map((r) => {
-    const who = r.personName ?? r.counterpart;
-    const badges = [
-      r.escalations ? `<span class="b w">⚠️ escalated</span>` : '', r.pending ? `<span class="b w">⏳ ${r.pending} pending</span>` : '',
-      r.flags ? `<span class="b w">🚩 ${r.flags}</span>` : '', r.held ? `<span class="b">💤 held</span>` : '',
-      r.learned ? `<span class="b">🧠 ${r.learned}</span>` : '', r.observed ? `<span class="b">👁 CC</span>` : '',
+function listHtml(rows: InboxRow[], o: ListOpts): string {
+  const tz = o.tz ?? 'America/Toronto';
+  const shown = rows.filter((r) => (!o.attention || needsAttention(r)) && (!o.client || r.clientSlug === o.client));
+  const q = (attention: boolean, client?: string) => {
+    const p = new URLSearchParams({ ...(attention ? { attention: '1' } : {}), ...(client ? { client } : {}) }).toString();
+    return `/console${p ? `?${p}` : ''}`;
+  };
+  const flagged = rows.filter(needsAttention).length;
+  const chips = o.clients.length > 1
+    ? `<div class="chips">${o.clients.map((c) => `<a href="${q(o.attention, o.client === c ? undefined : c)}" class="${o.client === c ? 'on' : ''}">${esc(c)}</a>`).join('')}</div>` : '';
+  const items = shown.map((r) => {
+    const who = r.personName ?? displayAddr(r.counterpart);
+    const pills = [
+      r.escalations ? `<span class="pill bad">${ic('alert')}Escalated</span>` : '',
+      r.pending ? `<span class="pill warn">${ic('clock')}${r.pending} awaiting approval</span>` : '',
+      r.flags ? `<span class="pill warn">${ic('flag')}${plural(r.flags, 'flag')}</span>` : '',
+      r.held ? `<span class="pill">${ic('pause')}Not answered</span>` : '',
+      r.learned ? `<span class="pill violet">${ic('book')}${r.learned} learned</span>` : '',
+      r.observed ? `<span class="pill">${ic('eye')}CC'd</span>` : '',
     ].join('');
-    const last = r.lastBody ? `${r.lastDirection === 'out' ? `${esc(r.persona ?? 'Agent')}: ` : ''}${esc(r.lastBody.replace(/\s+/g, ' ').slice(0, 140))}` : '';
-    return `<a class="card row" href="/console/c/${esc(r.firstConversationId)}"><div class="top"><span class="who">${esc(who)}</span><span class="mute">${esc(fmtTime(r.lastAt, tz, opts.now))}</span></div>
-<div class="mute">${r.channels.map((c) => CHANNEL_ICON[c] ?? c).join(' ')} ${esc(r.roles ?? 'unknown')} · ${esc(`${r.clientSlug}.${r.agentSlug}`)}</div>
-<div class="snip">${last}</div>${badges ? `<div class="badges">${badges}</div>` : ''}</a>`;
-  }).join('\n');
-  return layout('Inbox', `<div class="filters">${filters}</div>${list || '<p class="mute">Nothing here.</p>'}`, 'inbox', { refresh: 60 });
+    const text = (r.lastBody ?? '').replace(/^\[CC'd for your information[^\]]*\]\s*/, '').replace(/\s+/g, ' ').slice(0, 140);
+    const last = r.lastBody ? `${r.lastDirection === 'out' ? `${esc(r.persona ?? 'Agent')}: ` : ''}${esc(text)}` : '';
+    return `<a class="row${o.activeKey === r.firstConversationId ? ' on' : ''}" href="/console/c/${esc(r.firstConversationId)}">${avatar(who)}<div class="body">
+<div class="top"><span class="name">${esc(who)}</span><span class="time">${esc(fmtTime(r.lastAt, tz, o.now))}</span></div>
+<div class="sub">${r.channels.map((c) => ic(channelIcon(c))).join('')}<span>${esc(r.roles ?? 'Unknown contact')}</span>${o.clients.length > 1 ? `<span>· ${esc(r.clientSlug)}</span>` : ''}</div>
+<div class="snip">${last}</div>${pills ? `<div class="flags">${pills}</div>` : ''}</div></a>`;
+  }).join('');
+  return `<section class="list"><div class="lhead"><h1>Conversations</h1>
+<div class="seg"><a href="${q(false, o.client)}" class="${o.attention ? '' : 'on'}">All</a><a href="${q(true, o.client)}" class="${o.attention ? 'on' : ''}">Needs attention${flagged ? ` (${flagged})` : ''}</a></div>${chips}</div>
+<div class="rows">${items || `<div class="none">${o.attention ? 'Nothing needs your attention.' : 'No conversations yet.'}</div>`}</div></section>`;
 }
 
-/** One grey line for something the agent did behind the scenes. */
-export function eventText(action: string, d: Record<string, unknown>, tz: string): string {
+const listVersion = (rows: InboxRow[]) => rows.slice(0, 30).map((r) => `${r.firstConversationId}:${r.lastAt.getTime()}:${r.pending}${r.flags}${r.escalations}${r.held}${r.learned}`).join('|');
+
+export function inboxPage(rows: InboxRow[], o: ListOpts & { user: string }): string {
+  const empty = `<section class="detail"><div class="empty">${ic('chat')}<div>Select a conversation</div></div></section>`;
+  return shell('Conversations', listHtml(rows, o) + empty, { nav: 'inbox', user: o.user, version: listVersion(rows), attention: rows.filter(needsAttention).length, poll: 30000 });
+}
+
+// ---------- conversation ----------
+export type Tab = 'texts' | 'email' | 'activity';
+type Tone = '' | 'warn' | 'bad' | 'ok' | 'violet';
+
+/** One line for something the agent did behind the scenes. */
+export function eventInfo(action: string, d: Record<string, unknown>, tz: string): { text: string; icon: string; tone: Tone } {
   const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
   switch (action) {
-    case 'escalate_to_owner': return `${d.urgent ? '🚨 Urgent escalation' : '⚠️ Escalated'} to the owner: ${s('summary')}`;
-    case 'escalation_undelivered': return `⚠️ Escalation couldn't be delivered (no reachable owner): ${s('summary')}`;
-    case 'request_approval': return `⏳ Asked for approval${s('code') ? ` ${s('code')}` : ''}: ${s('summary')}`;
-    case 'approval_decided': return `${s('status') === 'approved' ? '✅' : '❌'} Approval ${s('code')} ${s('status')}${s('note') ? `: ${s('note')}` : ''}`;
-    case 'approval_edited': return `✏️ Approval ${s('code')} edited (now ${s('new_code')}): ${s('instruction')}`;
-    case 'approval_expired': return `⌛ Approval ${s('code')} expired without an answer`;
-    case 'inbound_held': return `💤 Not answered: agent is in ${s('status') || 'setup'} mode`;
-    case 'message_deferred': return `🌙 Held for quiet hours${s('send_after') ? ` until ${fmtTime(new Date(s('send_after')), tz)}` : ''}`;
-    case 'email_observed': return `👁 CC'd: read along, no reply`;
-    case 'draft_superseded': return `↻ Reply dropped: a newer message arrived first`;
-    case 'onboarding_submitted': return `📋 Onboarding finished: ${String(d.updates ?? 0)} item(s) sent for approval`;
-    default: return action;
+    case 'escalate_to_owner': return { text: `${d.urgent ? 'Urgent: escalated' : 'Escalated'} to the owner: ${s('summary')}`, icon: 'alert', tone: 'bad' };
+    case 'escalation_undelivered': return { text: `Escalation couldn't be delivered (no reachable owner): ${s('summary')}`, icon: 'alert', tone: 'bad' };
+    case 'request_approval': return { text: `Asked for approval${s('code') ? ` ${s('code')}` : ''}: ${s('summary')}`, icon: 'clock', tone: 'warn' };
+    case 'approval_decided': return { text: `Approval ${s('code')} ${s('status')}${s('note') ? `: ${s('note')}` : ''}`, icon: s('status') === 'approved' ? 'check' : 'x', tone: s('status') === 'approved' ? 'ok' : 'bad' };
+    case 'approval_edited': return { text: `Approval ${s('code')} edited (now ${s('new_code')}): ${s('instruction')}`, icon: 'edit', tone: 'warn' };
+    case 'approval_expired': return { text: `Approval ${s('code')} expired without an answer`, icon: 'clock', tone: 'bad' };
+    case 'inbound_held': return { text: `Not answered: the agent is in ${s('status') || 'setup'} mode`, icon: 'pause', tone: 'warn' };
+    case 'message_deferred': return { text: `Held for quiet hours${s('send_after') ? ` until ${fmtTime(new Date(s('send_after')), tz)}` : ''}`, icon: 'moon', tone: '' };
+    case 'email_observed': return { text: `CC'd on an email: read it for context, didn't reply`, icon: 'eye', tone: '' };
+    case 'draft_superseded': return { text: 'Reply dropped: a newer message arrived first', icon: 'minus', tone: '' };
+    case 'onboarding_submitted': return { text: `Onboarding finished: ${String(d.updates ?? 0)} item(s) sent for approval`, icon: 'list', tone: 'ok' };
+    case 'no_reply': return { text: `No reply needed${s('reason') ? `: ${s('reason')}` : ''}`, icon: 'minus', tone: '' };
+    default: return { text: action, icon: 'activity', tone: '' };
   }
 }
+/** Plain text of an event. */
+export const eventText = (action: string, d: Record<string, unknown>, tz: string) => eventInfo(action, d, tz).text;
 
-function itemHtml(t: Timeline, it: TimelineItem, now?: Date): string {
-  if (it.kind === 'event') return `<div class="ev"><span>${esc(eventText(it.action, it.detail, t.timezone))} · ${esc(fmtTime(it.at, t.timezone, now))}</span></div>`;
-  if (it.kind === 'update') {
-    const status = { staged: 'noted for the onboarding review', pending: 'waiting for YES', applied: 'saved', rejected: 'discarded', expired: 'expired' }[it.status] ?? it.status;
-    return `<div class="ev"><span>🧠 ${esc(describeUpdate({ kind: it.updateKind as 'fact', payload: it.payload as never }))} (${esc(status)}) · ${esc(fmtTime(it.at, t.timezone, now))}</span></div>`;
+function updateInfo(u: TimelineUpdate): { text: string; icon: string; tone: Tone } {
+  const status = ({ staged: 'noted for the onboarding review', pending: 'waiting for YES', applied: 'saved', rejected: 'discarded', expired: 'expired' } as Record<string, string>)[u.status] ?? u.status;
+  return { text: `Learned: ${describeUpdate({ kind: u.updateKind as 'fact', payload: u.payload as never })} (${status})`, icon: 'book', tone: 'violet' };
+}
+
+function feedbackHtml(t: Timeline, m: TimelineMessage): string {
+  const given = m.feedback.map((f) => `<div class="fbk${f.kind === 'teach' ? ' teach' : ''}">${f.kind === 'flag' ? `${ic('flag')} ` : `${ic('book')} Taught: `}${esc(f.note)} <span style="opacity:.7">· ${esc(f.author)}${f.status === 'resolved' ? ', resolved' : ''}</span></div>`).join('');
+  if (m.direction !== 'out') return given;
+  return `${given}<details class="fb"><summary>Give feedback</summary><div class="fbform">
+<form method="post" action="/console/m/${esc(m.id)}/flag"><label>${ic('flag')} Flag this reply</label><textarea name="note" rows="2" required placeholder="What should be better? e.g. too long, should have escalated"></textarea><button class="btn">Flag for review</button></form>
+<form method="post" action="/console/m/${esc(m.id)}/teach"><label>${ic('book')} Teach ${esc(t.persona ?? 'the agent')} a fact</label><textarea name="fact" rows="2" required placeholder="The correct fact, saved to knowledge now"></textarea><button class="btn">Save to knowledge</button></form>
+</div></details>`;
+}
+
+const attachmentsHtml = (m: TimelineMessage) =>
+  m.attachments.map((a) => `<a class="att" href="/console/a/${esc(a.id)}" target="_blank" rel="noopener">${ic('clip')}${esc(a.filename)} <span style="opacity:.7">${Math.max(1, Math.round(a.size / 1024))} KB</span></a>`).join('');
+
+const themName = (t: Timeline) => t.personName ?? displayAddr(t.counterparts[0] ?? 'Them');
+
+/** The text thread: one chat, read top to bottom, with behind-the-scenes notes inline. */
+function textsPane(t: Timeline, now?: Date): string {
+  const tz = t.timezone;
+  const items = t.items.filter((i) => (i.kind === 'message' && i.channel !== 'email') || (i.kind === 'event' && i.channel !== null && i.channel !== 'email'));
+  if (!items.some((i) => i.kind === 'message')) return `<div class="empty">${ic('chat')}<div>No text messages with ${esc(themName(t))}.</div></div>`;
+  let day = '', lastDir = '', html = '';
+  for (const it of items) {
+    const d = dayLabel(it.at, tz, now);
+    if (d !== day) { html += `<div class="day">${esc(d)}</div>`; day = d; lastDir = ''; }
+    if (it.kind === 'event') {
+      const e = eventInfo(it.action, it.detail, tz);
+      html += `<div class="sys ${e.tone === 'bad' || e.tone === 'warn' ? e.tone : ''}"><span>${ic(e.icon)}${esc(e.text)} · ${esc(clock(it.at, tz))}</span></div>`;
+      lastDir = '';
+      continue;
+    }
+    if (it.kind !== 'message') continue;
+    if (it.direction !== lastDir) html += `<div class="msg ${it.direction}"><div class="who-l">${esc(it.direction === 'out' ? (t.persona ?? 'Agent') : themName(t))}</div></div>`;
+    lastDir = it.direction;
+    html += `<div class="msg ${it.direction}" id="m-${esc(it.id)}"><div class="bub">${esc(it.body)}${attachmentsHtml(it)}</div><div class="meta">${esc(clock(it.at, tz))}</div>${feedbackHtml(t, it)}</div>`;
   }
-  const who = it.direction === 'out' ? (t.persona ?? 'Agent') : (t.personName ?? 'Them');
-  const atts = it.attachments.map((a) => `<a class="att" href="/console/a/${esc(a.id)}">📎 ${esc(a.filename)} (${Math.max(1, Math.round(a.size / 1024))} KB)</a>`).join('');
-  const fb = it.feedback.map((f) => `<div class="fb">${f.kind === 'flag' ? '🚩' : '🧠 Taught:'} ${esc(f.note)} <span class="mute">(${esc(f.author)}${f.status === 'resolved' ? ', resolved' : ''})</span></div>`).join('');
-  const actions = it.direction === 'out'
-    ? `<details><summary>Feedback</summary>
-<form method="post" action="/console/m/${esc(it.id)}/flag"><textarea name="note" rows="2" required placeholder="What should be better? (e.g. too long, should have escalated)"></textarea><button>🚩 Flag for review</button></form>
-<form method="post" action="/console/m/${esc(it.id)}/teach"><textarea name="fact" rows="2" required placeholder="Teach ${esc(t.persona ?? 'the agent')} the right fact (saved to knowledge now)"></textarea><button class="ghost">🧠 Teach</button></form></details>`
-    : '';
-  return `<div class="msg ${it.direction}" id="m-${esc(it.id)}">${esc(it.body)}${atts}<div class="meta">${esc(who)} · ${CHANNEL_ICON[it.channel] ?? esc(it.channel)} · ${esc(fmtTime(it.at, t.timezone, now))}</div>${fb}${actions}</div>`;
+  return `<div class="wrap">${html}</div>`;
 }
 
-export function conversationPage(t: Timeline, now?: Date): string {
-  const head = `<div class="card"><div class="who">${esc(t.personName ?? t.counterparts[0] ?? 'Unknown')}</div>
-<div class="mute">${esc(t.roles ?? 'not a known person')} · ${esc(t.counterparts.join(', '))} · ${esc(`${t.clientSlug}.${t.agentSlug}`)}</div></div>`;
-  const items = t.items.map((it) => itemHtml(t, it, now)).join('\n');
-  return layout(t.personName ?? 'Conversation', `${head}${items || '<p class="mute">No messages yet.</p>'}<script>scrollTo(0,document.body.scrollHeight)</script>`, 'inbox', { refresh: 15 });
+const normSubject = (s: string) => s.replace(/^\s*((re|fw|fwd|aw)\s*:\s*)+/i, '').trim();
+
+/** Inbound bodies carry a CC note and the subject for the agent; the card shows those in its header instead. */
+export function cleanEmailBody(m: Pick<TimelineMessage, 'body' | 'attachments'>): { body: string; observed: boolean; quoted: string } {
+  let body = m.body, observed = false;
+  if (body.startsWith("[CC'd for your information")) { observed = true; body = body.replace(/^\[CC'd for your information[^\]]*\]\s*/, ''); }
+  body = body.replace(/^Subject: .*\n+/, '');
+  if (m.attachments.length) body = body.replace(/\n*\[Attached: [^\]]*\]\s*$/, '');
+  const q = body.search(/\n(On .{5,200}wrote:|-{2,} ?Original Message ?-{2,}|>[^\n]*)\s*\n/);
+  return q > 0 ? { body: body.slice(0, q).trimEnd(), observed, quoted: body.slice(q).trim() } : { body: body.trim(), observed, quoted: '' };
 }
 
-export function todayPage(d: TodayData, tz = 'America/Toronto', now?: Date): string {
-  const link = (id: string | null, text: string) => (id ? `<a href="/console/c/${esc(id)}">${text}</a>` : text);
-  const section = (title: string, rows: string[], empty: string) => `<h2>${esc(title)}</h2>${rows.length ? rows.join('') : `<p class="mute">${esc(empty)}</p>`}`;
-  return layout('Today', [
-    section('Waiting for approval', d.approvals.map((a) => `<div class="card">${link(a.conversationId, `<b>${esc(a.code)}</b> ${esc(a.summary)}`)}<div class="mute">${esc(a.clientSlug)} · asked ${esc(fmtTime(a.createdAt, tz, now))} · expires ${esc(fmtTime(a.expiresAt, tz, now))}</div></div>`), 'Nothing pending.'),
-    section('Onboarding', d.sessions.map((s) => `<div class="card"><b>${esc(s.address)}</b> <span class="mute">${esc(s.clientSlug)} · ${esc(s.status)}</span><div class="mute">Answered ${s.covered}/${s.total} (required ${s.requiredCovered}/${s.required}) · ${s.staged} noted for review · started ${esc(fmtTime(s.startedAt, tz, now))}</div></div>`), 'No onboarding in the last week.'),
-    section('Open flags', d.flags.map((f) => `<div class="card">${link(f.conversationId, `🚩 ${esc(f.note)}`)}<div class="mute">${esc(f.clientSlug)} · ${esc(f.author)} · ${esc(fmtTime(f.createdAt, tz, now))}</div>${f.messageBody ? `<div class="snip">${esc(f.messageBody.slice(0, 160))}</div>` : ''}</div>`), 'No open flags.'),
-    section('Problems (last 3 days)', d.problems.map((p) => `<div class="card">${link(p.conversationId, esc(eventText(p.action, p.detail, tz)))}<div class="mute">${esc(p.clientSlug)} · ${esc(fmtTime(p.createdAt, tz, now))}</div></div>`), 'No problems.'),
-  ].join(''), 'today', { refresh: 60 });
+/** Emails grouped into threads by subject, newest thread first, each email as a card. */
+function emailPane(t: Timeline, now?: Date): string {
+  const tz = t.timezone;
+  const mails = t.items.filter((i): i is TimelineMessage => i.kind === 'message' && i.channel === 'email');
+  if (!mails.length) return `<div class="empty">${ic('mail')}<div>No emails with ${esc(themName(t))}.</div></div>`;
+  const persona = t.persona ?? 'Agent';
+  // Replies sent before subjects were saved belong to the thread they answered.
+  const threads = new Map<string, { subject: string; mails: TimelineMessage[] }>();
+  let lastKey = '';
+  for (const m of mails) {
+    const subject = m.subject ? normSubject(m.subject) : '';
+    const key = subject ? subject.toLowerCase() : m.direction === 'out' && lastKey ? lastKey : `none-${m.id}`;
+    if (!threads.has(key)) threads.set(key, { subject: subject || (m.direction === 'out' ? `Email from ${persona}` : '(no subject)'), mails: [] });
+    threads.get(key)!.mails.push(m);
+    if (m.direction === 'in' || subject) lastKey = key;
+  }
+  const html = [...threads.values()].sort((a, b) => b.mails.at(-1)!.at.getTime() - a.mails.at(-1)!.at.getTime()).map((th) => {
+    const cards = th.mails.map((m) => {
+      const c = cleanEmailBody(m);
+      const out = m.direction === 'out';
+      const addr = t.threads.find((x) => x.conversationId === m.conversationId)?.counterpart ?? '';
+      const name = out ? persona : (m.fromName || t.personName || addr || 'Sender');
+      const fromLine = `${esc(name)}${!out && addr ? ` <span class="addr">&lt;${esc(addr)}&gt;</span>` : ''}`;
+      const toLine = out ? `to ${esc(t.personName ?? addr)}${t.personName && addr ? ` &lt;${esc(addr)}&gt;` : ''}` : `to ${esc(persona)}`;
+      const foot = attachmentsHtml(m) + feedbackHtml(t, m);
+      return `<article class="mail ${m.direction}" id="m-${esc(m.id)}"><div class="mhead">${avatar(name, { photo: out ? `/p/${t.agentId}/avatar.jpg` : undefined })}
+<div><div class="from">${fromLine}</div><div class="to">${toLine}</div></div>
+<div class="when">${esc(fmtTime(m.at, tz, now))}${c.observed ? `<div style="margin-top:4px"><span class="pill">${ic('eye')}CC'd · read only</span></div>` : ''}</div></div>
+<div class="mbody">${c.body ? esc(c.body) : '<span style="color:var(--faint)">(no text)</span>'}${c.quoted ? `<details><summary>Show quoted text</summary><div class="quoted">${esc(c.quoted)}</div></details>` : ''}</div>
+${foot ? `<div class="mfoot">${foot}</div>` : ''}</article>`;
+    }).join('');
+    const people = [...new Set(th.mails.map((m) => (m.direction === 'out' ? persona : (m.fromName || t.personName || 'Sender'))))];
+    return `<section class="thread"><h3>${esc(th.subject)}</h3><div class="tm">${plural(th.mails.length, 'email')} · ${esc(people.join(', '))}</div>${cards}</section>`;
+  }).join('');
+  return `<div class="wrap">${html}</div>`;
+}
+
+/** Everything the agent did behind the scenes, newest first. */
+function activityPane(t: Timeline, now?: Date): string {
+  const tz = t.timezone;
+  const rows = t.items.filter((i): i is TimelineEvent | TimelineUpdate => i.kind !== 'message').reverse();
+  const given = t.items.filter((i): i is TimelineMessage => i.kind === 'message').flatMap((m) => m.feedback.map((f) => ({ f, m })));
+  if (!rows.length && !given.length) return `<div class="empty">${ic('activity')}<div>Nothing behind the scenes yet.</div></div>`;
+  const evs = rows.map((it) => {
+    const e = it.kind === 'event' ? eventInfo(it.action, it.detail, tz) : updateInfo(it);
+    const ch = it.kind === 'event' && it.channel ? `<span class="pill">${ic(channelIcon(it.channel))}${channelName(it.channel)}</span>` : '';
+    return `<div class="ev ${e.tone}"><span class="dot">${ic(e.icon)}</span><div class="t">${esc(e.text)}</div><div class="s">${esc(fmtTime(it.at, tz, now))}${ch}</div></div>`;
+  }).join('');
+  const fb = given.map(({ f, m }) => `<div class="ev ${f.kind === 'flag' ? 'warn' : 'violet'}"><span class="dot">${ic(f.kind === 'flag' ? 'flag' : 'book')}</span><div class="t">${f.kind === 'flag' ? 'Flagged' : 'Taught'} by ${esc(f.author)}: ${esc(f.note)}</div><div class="s">on “${esc(m.body.slice(0, 80))}${m.body.length > 80 ? '…' : ''}”${f.status === 'resolved' ? ' · resolved' : ''}</div></div>`).join('');
+  return `<div class="wrap"><div class="tl">${evs}${fb}</div></div>`;
+}
+
+export function defaultTab(t: Timeline): Tab {
+  const last = t.items.filter((i): i is TimelineMessage => i.kind === 'message').at(-1);
+  return last?.channel === 'email' ? 'email' : 'texts';
+}
+
+export function conversationPage(t: Timeline, o: ListOpts & { user: string; rows: InboxRow[]; conversationId: string; tab?: Tab }): string {
+  const tab = o.tab ?? defaultTab(t);
+  const msgs = t.items.filter((i): i is TimelineMessage => i.kind === 'message');
+  const nTexts = msgs.filter((m) => m.channel !== 'email').length;
+  const nEmail = msgs.length - nTexts;
+  const nAct = t.items.length - msgs.length;
+  const name = themName(t);
+  const tabLink = (k: Tab, icon: string, label: string, n: number) =>
+    `<a href="/console/c/${esc(o.conversationId)}?tab=${k}" class="${tab === k ? 'on' : ''}">${ic(icon)}${label}<span class="n">${n}</span></a>`;
+  const contact = [
+    t.phone ? `<span>${ic('phone')}${esc(prettyPhone(t.phone))}</span>` : '',
+    ...t.emails.map((e) => `<span>${ic('mail')}${esc(e)}</span>`),
+    ...(!t.phone && !t.emails.length ? t.counterparts.map((c) => `<span>${ic(c.includes('@') ? 'mail' : 'phone')}${esc(displayAddr(c))}</span>`) : []),
+    `<span>with ${esc(t.persona ?? 'agent')} · ${esc(`${t.clientSlug}.${t.agentSlug}`)}</span>`,
+  ].join('');
+  const roles = (t.roles ?? '').split(', ').filter(Boolean).map((r) => `<span class="pill blue" style="vertical-align:2px">${esc(r)}</span>`).join(' ');
+  const pane = tab === 'email' ? emailPane(t, o.now) : tab === 'activity' ? activityPane(t, o.now) : textsPane(t, o.now);
+  const detail = `<section class="detail"><header class="dhead"><div class="who"><a class="back" href="/console" aria-label="Back">${ic('back')}</a>${avatar(name)}
+<div><h2>${esc(name)} ${roles}</h2><div class="contact">${contact}</div></div></div>
+<nav class="tabs">${tabLink('texts', 'chat', 'Texts', nTexts)}${tabLink('email', 'mail', 'Email', nEmail)}${tabLink('activity', 'activity', 'Activity', nAct)}</nav></header>
+<div class="pane ${tab}">${pane}</div></section>`;
+  const version = `${t.items.length}:${t.items.at(-1)?.at.getTime() ?? 0}:${msgs.reduce((n, m) => n + m.feedback.length, 0)}`;
+  const scroll = tab === 'texts' ? `<script>(()=>{const p=document.querySelector('.pane.texts');if(p)p.scrollTop=p.scrollHeight;if(innerWidth<=860)scrollTo(0,document.body.scrollHeight)})()</script>` : '';
+  return shell(name, listHtml(o.rows, { ...o, activeKey: o.conversationId }) + detail, {
+    nav: 'inbox', user: o.user, version, attention: o.rows.filter(needsAttention).length, detail: true, poll: 15000, script: scroll,
+  });
+}
+
+// ---------- overview ----------
+export function todayPage(d: TodayData, o: { user: string; tz?: string; now?: Date }): string {
+  const tz = o.tz ?? 'America/Toronto';
+  const link = (id: string | null, inner: string) => (id ? `<a class="item" href="/console/c/${esc(id)}">${inner}</a>` : `<div class="item">${inner}</div>`);
+  const card = (title: string, icon: string, rows: string[], empty: string) =>
+    `<section class="card"><h2>${ic(icon)}${esc(title)}${rows.length ? `<span class="pill" style="margin-left:auto">${rows.length}</span>` : ''}</h2>${rows.length ? rows.join('') : `<div class="none">${esc(empty)}</div>`}</section>`;
+  const kpi = (label: string, icon: string, v: number) => `<div class="kpi"><div class="l">${ic(icon)}${esc(label)}</div><div class="v">${v}</div></div>`;
+  const active = d.sessions.filter((s) => s.status === 'active');
+  const content = `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>
+<div class="kpis">${kpi('Awaiting approval', 'clock', d.approvals.length)}${kpi('Open flags', 'flag', d.flags.length)}${kpi('Onboarding now', 'list', active.length)}${kpi('Problems (3 days)', 'alert', d.problems.length)}</div>
+${card('Awaiting approval', 'clock', d.approvals.map((a) => link(a.conversationId, `<span class="pill warn">${esc(a.code)}</span><div><div class="t">${esc(a.summary)}</div><div class="s">${esc(a.clientSlug)} · asked ${esc(fmtTime(a.createdAt, tz, o.now))}</div></div><div class="r">expires<br>${esc(fmtTime(a.expiresAt, tz, o.now))}</div>`)), 'Nothing is waiting for a decision.')}
+${card('Onboarding', 'list', d.sessions.map((s) => `<div class="item">${avatar(s.address, { small: true })}<div><div class="t">${esc(s.address)}</div><div class="s">${esc(s.clientSlug)} · started ${esc(fmtTime(s.startedAt, tz, o.now))} · ${s.staged} noted for review</div><div class="bar"><i style="width:${s.total ? Math.round((s.covered / s.total) * 100) : 0}%"></i></div></div><div class="r"><span class="pill ${s.status === 'active' ? 'blue' : 'ok'}">${esc(s.status)}</span><br>${s.covered}/${s.total} answered</div></div>`), 'No onboarding in the last week.')}
+${card('Open flags', 'flag', d.flags.map((f) => link(f.conversationId, `<div><div class="t">${esc(f.note)}</div><div class="s">${f.messageBody ? `on “${esc(f.messageBody.slice(0, 120))}” · ` : ''}${esc(f.author)}</div></div><div class="r">${esc(fmtTime(f.createdAt, tz, o.now))}</div>`)), 'No open flags.')}
+${card('Problems (last 3 days)', 'alert', d.problems.map((p) => link(p.conversationId, `<div><div class="t">${esc(eventText(p.action, p.detail, tz))}</div><div class="s">${esc(p.clientSlug)}</div></div><div class="r">${esc(fmtTime(p.createdAt, tz, o.now))}</div>`)), 'No problems.')}
+</div></div>`;
+  const attention = d.approvals.length + d.flags.length + d.problems.length;
+  return shell('Overview', content, { nav: 'overview', user: o.user, version: `${d.approvals.length}:${d.flags.length}:${d.problems.length}:${d.sessions.map((s) => s.covered).join(',')}`, attention, poll: 30000 });
 }
 
 export const MANIFEST = JSON.stringify({
   name: 'Rally Crew console', short_name: 'Rally Crew', start_url: '/console', scope: '/console', display: 'standalone',
-  background_color: '#111827', theme_color: '#111827', icons: [{ src: '/console/icon.png', sizes: '180x180', type: 'image/png' }],
+  background_color: '#0b1220', theme_color: '#0b1220', icons: [{ src: '/console/icon.png', sizes: '180x180', type: 'image/png' }],
 });

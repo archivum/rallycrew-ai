@@ -45,6 +45,8 @@ export interface OutboundRecord {
    * read the history, so texts that arrived while it was writing sort after it.
    */
   at?: Date;
+  /** Channel details, e.g. { subject } for an email. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface AuditEntry {

@@ -172,6 +172,24 @@ test('agent tools can only narrow the template, and escalation is always kept', 
   assert.deepEqual(allowedTools('property_manager', []), ['escalate_to_owner']);
 });
 
+test('a bare "hi" after the intro gets no reply, and the team sees why', async () => {
+  const s = makeStore();
+  const intro = await s.store.recordInbound({ channel, from: TENANT, body: 'placeholder', providerMessageId: 'x' });
+  await s.store.recordOutbound({ clientId: channel.clientId, conversationId: intro!.conversationId, body: "Hi Sam, it's Kira. No need to reply.", providerMessageId: 'o1' });
+  const hi = await s.store.recordInbound({ channel, from: TENANT, body: 'Hi', providerMessageId: 'hi' });
+  let offered: string[] = [];
+  await handleInbound(
+    { store: s.store, sendMessage: s.sendMessage, model: 'claude-sonnet-5-5',
+      createMessage: async (p) => { offered = p.tools!.map((t) => t.name); return msg([toolUse('no_reply', { reason: 'acknowledged the intro' })]); } },
+    { channel, conversationId: hi!.conversationId, from: TENANT, body: 'Hi', messageSid: 'hi' },
+    log,
+  );
+  assert.ok(offered.includes('no_reply'));
+  assert.equal(s.sent.length, 0);
+  const a = s.audits.find((x) => x.action === 'no_reply')!;
+  assert.deepEqual([a.detail.reason, a.conversationId], ['acknowledged the intro', hi!.conversationId]);
+});
+
 test('escalation quotes every unanswered text from a burst', async () => {
   const s = makeStore();
   await s.store.recordInbound({ channel, from: TENANT, body: 'hey', providerMessageId: 'a' });

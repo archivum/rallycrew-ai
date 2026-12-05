@@ -123,7 +123,7 @@ test('onboarding: staged across turns, recap, one batch approval, YES saves all 
   const system = JSON.stringify(w.calls[0].system);
   assert.match(system, /client\.1/);
   assert.match(system, /pm\.properties/);
-  assert.deepEqual(w.calls[0].tools!.map((t) => t.name).sort(), ['complete_onboarding', 'escalate_to_owner', 'remember', 'reply', 'request_approval']);
+  assert.deepEqual(w.calls[0].tools!.map((t) => t.name).sort(), ['complete_onboarding', 'escalate_to_owner', 'no_reply', 'remember', 'reply', 'request_approval']);
 
   await w.text(MIKE, 'Call me. Ana Lopez is the upper tenant, +14165550111');
   assert.deepEqual([...w.store.sessions[0].covered].sort(), ['pm.contacts', 'pm.properties', 'pm.tenants']);

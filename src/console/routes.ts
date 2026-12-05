@@ -8,7 +8,7 @@ import type { Store } from '../store/types.js';
 import { applyUpdates } from '../learning/updates.js';
 import { COOKIE, LINK_TTL_MS, RateLimiter, hashToken, newToken, readCookie, sessionCookie, signSession, verifySession } from './auth.js';
 import type { ConsoleRepo, Scope } from './repo.js';
-import { MANIFEST, confirmPage, conversationPage, inboxPage, loginPage, todayPage } from './views.js';
+import { MANIFEST, confirmPage, conversationPage, inboxPage, loginPage, todayPage, type Tab } from './views.js';
 
 export interface ConsoleDeps {
   repo: Pick<ConsoleRepo, 'consoleUser' | 'ensureOperator' | 'createLogin' | 'consumeLogin' | 'inbox' | 'timeline' | 'messageForFeedback' | 'addFeedback' | 'attachment' | 'today'>;
@@ -112,16 +112,23 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     return reply.redirect('/console/login', 303);
   });
 
-  app.get('/console', async (req: FastifyRequest<{ Querystring: { attention?: string; client?: string } }>, reply) => {
+  type ListQuery = { attention?: string; client?: string; tab?: string };
+  const listOpts = async (req: FastifyRequest<{ Querystring: ListQuery }>) => {
     const rows = await deps.repo.inbox(req.consoleUser!.scope);
     const clients = [...new Set(rows.map((r) => r.clientSlug))].sort();
-    return html(reply, inboxPage(rows, { attention: req.query.attention === '1', client: req.query.client || undefined, clients, now: now() }));
+    return { rows, attention: req.query.attention === '1', client: req.query.client || undefined, clients, now: now(), user: req.consoleUser!.email };
+  };
+
+  app.get('/console', async (req: FastifyRequest<{ Querystring: ListQuery }>, reply) => {
+    const o = await listOpts(req);
+    return html(reply, inboxPage(o.rows, o));
   });
 
-  app.get('/console/c/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+  app.get('/console/c/:id', async (req: FastifyRequest<{ Params: { id: string }; Querystring: ListQuery }>, reply) => {
     const t = /^[0-9a-f-]{36}$/i.test(req.params.id) ? await deps.repo.timeline(req.consoleUser!.scope, req.params.id) : null;
-    if (!t) return html(reply, loginPage({ error: 'Conversation not found.' }), 404);
-    return html(reply, conversationPage(t, now()));
+    if (!t) return reply.code(404).header('content-type', 'text/plain').send('Conversation not found');
+    const tab = (['texts', 'email', 'activity'] as const).find((x) => x === req.query.tab) as Tab | undefined;
+    return html(reply, conversationPage(t, { ...(await listOpts(req)), conversationId: req.params.id, tab }));
   });
 
   app.get('/console/a/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
@@ -136,7 +143,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
       .send(a.content);
   });
 
-  app.get('/console/today', async (req, reply) => html(reply, todayPage(await deps.repo.today(req.consoleUser!.scope), 'America/Toronto', now())));
+  app.get('/console/today', async (req, reply) => html(reply, todayPage(await deps.repo.today(req.consoleUser!.scope), { user: req.consoleUser!.email, now: now() })));
 
   /** The agent's own message, if the user may see it. */
   async function outbound(req: FastifyRequest<{ Params: { id: string } }>) {

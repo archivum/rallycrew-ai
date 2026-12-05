@@ -33,11 +33,15 @@ export interface TimelineMessage {
   at: Date;
   direction: 'in' | 'out';
   channel: string;
+  conversationId: string;
+  /** Email only. */
+  subject: string | null;
+  fromName: string | null;
   body: string;
   attachments: { id: string; filename: string; size: number }[];
   feedback: { kind: 'flag' | 'teach'; note: string; author: string; status: string }[];
 }
-export interface TimelineEvent { kind: 'event'; at: Date; action: string; detail: Record<string, unknown> }
+export interface TimelineEvent { kind: 'event'; at: Date; action: string; detail: Record<string, unknown>; channel: string | null }
 export interface TimelineUpdate { kind: 'update'; at: Date; updateKind: string; payload: Record<string, unknown>; status: string }
 export type TimelineItem = TimelineMessage | TimelineEvent | TimelineUpdate;
 
@@ -51,6 +55,10 @@ export interface Timeline {
   personName: string | null;
   roles: string | null;
   counterparts: string[];
+  phone: string | null;
+  emails: string[];
+  /** This person's conversations with the agent, one per channel. */
+  threads: { conversationId: string; channel: string; counterpart: string }[];
   items: TimelineItem[];
 }
 
@@ -83,7 +91,7 @@ const PERSON_CONVS = `
 /** Event types worth showing in a timeline (send_message duplicates the message itself). */
 export const TIMELINE_ACTIONS = [
   'escalate_to_owner', 'escalation_undelivered', 'request_approval', 'approval_decided', 'approval_edited', 'approval_expired',
-  'inbound_held', 'message_deferred', 'email_observed', 'draft_superseded', 'onboarding_submitted',
+  'inbound_held', 'message_deferred', 'email_observed', 'draft_superseded', 'onboarding_submitted', 'no_reply',
 ];
 
 const n = (v: unknown) => Number(v ?? 0);
@@ -157,7 +165,9 @@ export function createPgConsoleRepo(pool: pg.Pool) {
          SELECT me.client_id, me.agent_id, cl.slug AS client_slug, cl.timezone, a.slug AS agent_slug, a.config->>'persona_name' AS persona,
                 (SELECT name FROM person) AS person_name,
                 (SELECT string_agg(DISTINCT cp.role, ', ') FROM client_people cp, person WHERE cp.client_id = me.client_id AND cp.person_id = person.id) AS roles,
-                (SELECT array_agg(id) FROM convs) AS conv_ids, (SELECT array_agg(DISTINCT counterpart) FROM convs) AS counterparts
+                (SELECT array_agg(id) FROM convs) AS conv_ids, (SELECT array_agg(DISTINCT counterpart) FROM convs) AS counterparts,
+                (SELECT phone FROM person) AS phone, (SELECT array_remove(emails, NULL) FROM person) AS emails,
+                (SELECT json_agg(json_build_object('conversationId', id, 'channel', type, 'counterpart', counterpart)) FROM convs) AS threads
            FROM me JOIN clients cl ON cl.id = me.client_id JOIN agents a ON a.id = me.agent_id
           WHERE ${SCOPE_SQL('me.client_id', 2)}`,
         [conversationId, scope.clientIds],
@@ -167,7 +177,7 @@ export function createPgConsoleRepo(pool: pg.Pool) {
       const [msgs, events, updates] = await Promise.all([
         pool.query(
           `SELECT * FROM (
-             SELECT m.id, m.direction, m.body, m.created_at, ch.type AS channel,
+             SELECT m.id, m.direction, m.body, m.created_at, ch.type AS channel, m.conversation_id, m.metadata->>'subject' AS subject, m.metadata->>'from_name' AS from_name,
                     COALESCE((SELECT json_agg(json_build_object('id', at.id, 'filename', at.filename, 'size', at.size_bytes) ORDER BY at.created_at) FROM attachments at WHERE at.message_id = m.id), '[]') AS attachments,
                     COALESCE((SELECT json_agg(json_build_object('kind', f.kind, 'note', f.note, 'author', f.author, 'status', f.status) ORDER BY f.created_at) FROM feedback f WHERE f.message_id = m.id), '[]') AS feedback
                FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN channels ch ON ch.id = c.channel_id
@@ -176,7 +186,7 @@ export function createPgConsoleRepo(pool: pg.Pool) {
           [h.conv_ids, h.client_id, limit],
         ),
         pool.query(
-          `SELECT action, detail, created_at FROM audit_log
+          `SELECT action, detail, created_at, conversation_id FROM audit_log
             WHERE client_id = $2 AND conversation_id = ANY($1::uuid[]) AND action = ANY($3::text[])
             ORDER BY created_at DESC LIMIT $4`,
           [h.conv_ids, h.client_id, TIMELINE_ACTIONS, limit],
@@ -188,14 +198,19 @@ export function createPgConsoleRepo(pool: pg.Pool) {
           [h.client_id, h.agent_id, h.counterparts, limit],
         ),
       ]);
+      const threads: Timeline['threads'] = h.threads ?? [];
+      const channelOf = new Map(threads.map((t) => [t.conversationId, t.channel]));
       const items: TimelineItem[] = [
-        ...msgs.rows.map((m): TimelineMessage => ({ kind: 'message', id: m.id, at: m.created_at, direction: m.direction, channel: m.channel, body: m.body, attachments: m.attachments, feedback: m.feedback })),
-        ...events.rows.map((e): TimelineEvent => ({ kind: 'event', at: e.created_at, action: e.action, detail: e.detail })),
+        ...msgs.rows.map((m): TimelineMessage => ({
+          kind: 'message', id: m.id, at: m.created_at, direction: m.direction, channel: m.channel, conversationId: m.conversation_id,
+          subject: m.subject, fromName: m.from_name, body: m.body, attachments: m.attachments, feedback: m.feedback,
+        })),
+        ...events.rows.map((e): TimelineEvent => ({ kind: 'event', at: e.created_at, action: e.action, detail: e.detail, channel: channelOf.get(e.conversation_id) ?? null })),
         ...updates.rows.map((u): TimelineUpdate => ({ kind: 'update', at: u.created_at, updateKind: u.kind, payload: u.payload, status: u.status })),
       ].sort((a, b) => a.at.getTime() - b.at.getTime());
       return {
         clientId: h.client_id, agentId: h.agent_id, clientSlug: h.client_slug, agentSlug: h.agent_slug, persona: h.persona, timezone: h.timezone,
-        personName: h.person_name, roles: h.roles, counterparts: h.counterparts ?? [], items,
+        personName: h.person_name, roles: h.roles, counterparts: h.counterparts ?? [], phone: h.phone, emails: h.emails ?? [], threads, items,
       };
     },
 

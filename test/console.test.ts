@@ -16,14 +16,25 @@ const CONV = '11111111-1111-1111-1111-111111111111';
 const OUT_MSG = '22222222-2222-2222-2222-222222222222';
 const IN_MSG = '33333333-3333-3333-3333-333333333333';
 
+const EMAIL_CONV = '44444444-4444-4444-4444-444444444444';
+const mail = (id: string, direction: 'in' | 'out', body: string, subject: string | null, min: number) => ({
+  kind: 'message' as const, id, at: new Date(NOW.getTime() + min * 60_000), direction, channel: 'email', conversationId: EMAIL_CONV,
+  subject, fromName: direction === 'in' ? 'Mike LeChi' : null, body, attachments: [], feedback: [],
+});
+
 function timeline(): Timeline {
   return {
     clientId: channel.clientId, agentId: channel.agentId, clientSlug: 'lechi', agentSlug: 'pm', persona: 'Kira', timezone: 'America/Toronto',
-    personName: 'Sam <b>', roles: 'tenant', counterparts: ['+14165559999'],
+    personName: 'Sam <b>', roles: 'tenant', counterparts: ['+14165559999'], phone: '+14165559999', emails: [],
+    threads: [{ conversationId: CONV, channel: 'sms', counterpart: '+14165559999' }],
     items: [
-      { kind: 'message', id: IN_MSG, at: NOW, direction: 'in', channel: 'sms', body: '<script>alert(1)</script> is the sink fixed?', attachments: [], feedback: [] },
-      { kind: 'event', at: NOW, action: 'escalate_to_owner', detail: { summary: 'Leak <img src=x>' } },
-      { kind: 'message', id: OUT_MSG, at: NOW, direction: 'out', channel: 'sms', body: 'A person will follow up.', attachments: [], feedback: [] },
+      { kind: 'message', id: IN_MSG, at: NOW, direction: 'in', channel: 'sms', conversationId: CONV, subject: null, fromName: null, body: '<script>alert(1)</script> is the sink fixed?', attachments: [], feedback: [] },
+      { kind: 'event', at: NOW, action: 'escalate_to_owner', detail: { summary: 'Leak <img src=x>' }, channel: 'sms' },
+      { kind: 'message', id: OUT_MSG, at: NOW, direction: 'out', channel: 'sms', conversationId: CONV, subject: null, fromName: null, body: 'A person will follow up.', attachments: [], feedback: [] },
+      mail('55555555-5555-5555-5555-555555555555', 'in', "[CC'd for your information: this email was written to bob@x.com, not to you. Don't reply to it; use it as context.]\n\nSubject: Enbridge bill\n\nBob, bill attached.", 'Enbridge bill', 1),
+      mail('66666666-6666-6666-6666-666666666666', 'in', 'Subject: Garbage day\n\nWhen is garbage?\n\nOn Fri, Dec 5, Kira wrote:\n> earlier text', 'Garbage day', 2),
+      mail('77777777-7777-7777-7777-777777777777', 'out', 'Hi Mike, Tuesday.\n\nKira', 'Re: Garbage day', 3),
+      { kind: 'event', at: new Date(NOW.getTime() + 4 * 60_000), action: 'no_reply', detail: { reason: 'acknowledged the intro' }, channel: 'sms' },
     ],
   };
 }
@@ -52,6 +63,7 @@ async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'c
     messageForFeedback: async (scope, id) => {
       scopes.push(scope);
       if (scope.clientIds && !scope.clientIds.includes(channel.clientId)) return null;
+      if (id === '77777777-7777-7777-7777-777777777777') return { id, clientId: channel.clientId, agentId: channel.agentId, conversationId: CONV, direction: 'out' };
       if (id === OUT_MSG) return { id, clientId: channel.clientId, agentId: channel.agentId, conversationId: CONV, direction: 'out' };
       if (id === IN_MSG) return { id, clientId: channel.clientId, agentId: channel.agentId, conversationId: CONV, direction: 'in' };
       return null;
@@ -136,11 +148,12 @@ test('a client user only ever queries their own client', async () => {
 
 test('the conversation page escapes everything people wrote', async () => {
   const { app, cookie } = await consoleApp();
-  const res = await app.inject({ method: 'GET', url: `/console/c/${CONV}`, headers: { cookie: cookie(ADMIN) } });
+  const res = await app.inject({ method: 'GET', url: `/console/c/${CONV}?tab=texts`, headers: { cookie: cookie(ADMIN) } });
   assert.equal(res.statusCode, 200);
   assert.doesNotMatch(res.body, /<script>alert|<img src=x>|Sam <b>/);
   assert.match(res.body, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(res.body, /Escalated to the owner: Leak &lt;img src=x&gt;/);
+  assert.match(res.body, /Sam &lt;b&gt;/);
   assert.match(res.body, new RegExp(`/console/m/${OUT_MSG}/flag`), 'feedback forms on the agent\'s messages');
   assert.doesNotMatch(res.body, new RegExp(`/console/m/${IN_MSG}/flag`), 'none on inbound messages');
 });
@@ -193,4 +206,25 @@ test('the digest sends once a day after 8am Toronto, and not on quiet days', asy
 test('startOfDay finds local midnight, across DST too', () => {
   assert.equal(startOfDay('2026-12-05', 'America/Toronto').toISOString(), '2026-12-05T05:00:00.000Z');
   assert.equal(startOfDay('2026-07-01', 'America/Toronto').toISOString(), '2026-07-01T04:00:00.000Z');
+});
+
+test('texts and emails are shown apart: one text thread, emails grouped by subject', async () => {
+  const { app, cookie } = await consoleApp();
+  const c = { cookie: cookie(ADMIN) };
+  const texts = (await app.inject({ method: 'GET', url: `/console/c/${CONV}?tab=texts`, headers: c })).body;
+  assert.match(texts, /is the sink fixed/);
+  assert.doesNotMatch(texts, /When is garbage/, 'emails stay out of the text thread');
+  assert.match(texts, /No reply needed: acknowledged the intro/);
+  assert.match(texts, /Texts<span class="n">2<\/span>/);
+  assert.match(texts, /Email<span class="n">3<\/span>/);
+  const email = (await app.inject({ method: 'GET', url: `/console/c/${CONV}?tab=email`, headers: c })).body;
+  assert.doesNotMatch(email, /is the sink fixed/, 'texts stay out of email');
+  assert.equal((email.match(/<section class="thread">/g) ?? []).length, 2, 'two threads: Garbage day and Enbridge bill');
+  assert.ok(email.indexOf('<h3>Garbage day</h3>') < email.indexOf('<h3>Enbridge bill</h3>'), 'newest thread first');
+  assert.match(email, /CC&#39;d · read only|CC'd · read only/);
+  assert.doesNotMatch(email, /CC&#39;d for your information|Subject: Garbage day/, 'agent-only notes are not shown as email text');
+  assert.match(email, /Show quoted text/);
+  assert.match(email, /\/console\/m\/77777777-7777-7777-7777-777777777777\/flag/);
+  const activity = (await app.inject({ method: 'GET', url: `/console/c/${CONV}?tab=activity`, headers: c })).body;
+  assert.match(activity, /Escalated to the owner/);
 });

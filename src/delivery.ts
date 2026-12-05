@@ -70,7 +70,7 @@ export async function deliver(deps: DeliveryDeps, d: Delivery): Promise<Delivery
   }
   const email = d.channel.type === 'email' ? await emailThread(deps.store, d.channel.clientId, d.conversationId, d.subject) : undefined;
   const sent = await deps.sendMessage({ channel: d.channel.type, from: d.channel.address, to: d.to, body: d.body, providerRef: d.channel.providerRef, debugLabel: d.debugLabel, email });
-  await deps.store.recordOutbound({ clientId: d.channel.clientId, conversationId: d.conversationId, body: d.body, providerMessageId: sent.providerMessageId, at: d.at });
+  await deps.store.recordOutbound({ clientId: d.channel.clientId, conversationId: d.conversationId, body: d.body, providerMessageId: sent.providerMessageId, at: d.at, metadata: email ? { subject: email.subject } : undefined });
   await deps.store.audit({
     clientId: d.channel.clientId, agentId: d.channel.agentId, conversationId: d.conversationId, action: 'send_message',
     detail: { reason: d.reason, channel: d.channel.type, to: d.to, provider_message_id: sent.providerMessageId, in_reply_to: d.inReplyTo ?? null, ...d.auditDetail },
@@ -88,7 +88,7 @@ export async function flushOutbox(deps: DeliveryDeps, log: FastifyBaseLogger, li
       const email = channel.type === 'email' ? await emailThread(deps.store, item.clientId, item.conversationId) : undefined;
       const sent = await deps.sendMessage({ channel: channel.type, from: channel.address, to: item.to, body: item.body, providerRef: channel.providerRef, debugLabel: `held until morning: ${item.reason}`, email });
       await deps.store.markOutboxSent(item.id, sent.providerMessageId);
-      await deps.store.recordOutbound({ clientId: item.clientId, conversationId: item.conversationId, body: item.body, providerMessageId: sent.providerMessageId });
+      await deps.store.recordOutbound({ clientId: item.clientId, conversationId: item.conversationId, body: item.body, providerMessageId: sent.providerMessageId, metadata: email ? { subject: email.subject } : undefined });
       await deps.store.audit({
         clientId: item.clientId, agentId: item.agentId, conversationId: item.conversationId, action: 'send_message',
         detail: { reason: item.reason, channel: channel.type, to: item.to, provider_message_id: sent.providerMessageId, outbox_id: item.id },
