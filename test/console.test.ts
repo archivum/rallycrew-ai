@@ -79,7 +79,10 @@ test('console pages need a session; the login page does not', async () => {
   const res = await app.inject({ method: 'GET', url: '/console' });
   assert.equal(res.statusCode, 302);
   assert.equal(res.headers.location, '/console/login');
-  assert.equal((await app.inject({ method: 'GET', url: '/console/login' })).statusCode, 200);
+  const login = await app.inject({ method: 'GET', url: '/console/login' });
+  assert.equal(login.statusCode, 200);
+  // 'no-referrer' makes Safari post forms with Origin: null, which the origin check refuses.
+  assert.equal(login.headers['referrer-policy'], 'same-origin');
   assert.equal((await app.inject({ method: 'GET', url: '/console/icon.png' })).headers['content-type'], 'image/png');
 });
 

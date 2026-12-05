@@ -29,7 +29,7 @@ declare module 'fastify' {
 
 const PUBLIC = new Set(['/console/login', '/console/auth', '/console/manifest.webmanifest', '/console/icon.png']);
 const html = (reply: FastifyReply, body: string, code = 200) =>
-  reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('x-frame-options', 'DENY').header('referrer-policy', 'no-referrer').send(body);
+  reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin').send(body);
 
 export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
   const now = () => (deps.now ? deps.now() : new Date());
