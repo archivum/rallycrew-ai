@@ -28,7 +28,7 @@ declare module 'fastify' {
   interface FastifyRequest { consoleUser?: { email: string; scope: Scope } }
 }
 
-const PUBLIC = new Set(['/console/login', '/console/auth', '/console/manifest.webmanifest', '/console/icon.png', '/console/fonts/serif.woff2', '/console/fonts/serif-italic.woff2']);
+const PUBLIC = new Set(['/console/login', '/console/auth', '/console/manifest.webmanifest', '/console/icon.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
 const html = (reply: FastifyReply, body: string, code = 200) =>
   reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin').send(body);
 
@@ -64,7 +64,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
   app.get('/console/manifest.webmanifest', async (_req, reply) => reply.header('content-type', 'application/manifest+json').send(MANIFEST));
   app.get('/console/icon.png', async (_req, reply) => reply.header('content-type', 'image/png').header('cache-control', 'public, max-age=86400').send(ICON));
 
-  for (const [name, bytes] of [['serif.woff2', SERIF_REGULAR], ['serif-italic.woff2', SERIF_ITALIC]] as const) {
+  for (const [name, bytes] of [['newsreader.woff2', SERIF_REGULAR], ['newsreader-italic.woff2', SERIF_ITALIC]] as const) {
     app.get(`/console/fonts/${name}`, async (_req, reply) => reply.header('content-type', 'font/woff2').header('cache-control', 'public, max-age=31536000, immutable').send(bytes));
   }
 
