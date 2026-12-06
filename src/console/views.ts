@@ -36,7 +36,7 @@ const CSS = `
 @font-face{font-family:"Display Serif";src:url(/console/fonts/newsreader.woff2) format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
 @font-face{font-family:"Display Serif";src:url(/console/fonts/newsreader-italic.woff2) format("woff2");font-weight:200 800;font-style:italic;font-display:swap}
 :root{--bg:#fbfcfd;--surface:#fff;--sunk:#f4f5f9;--line:#e6e6ee;--line2:#f0f0f5;--ink:#10101a;--ink2:#363644;--mute:#70707d;--faint:#9d9da8;
---accent:#5266eb;--accent-hover:#4354c8;--accent-soft:#f1f1fd;--me:#5266eb;--warn:#9a6a1f;--warn-soft:#fbf6ea;--bad:#b23a3a;--bad-soft:#fcf1f1;--ok:#3f7a3a;--ok-soft:#f0f6ef;--violet:#6b5fa8;--violet-soft:#f3f2fa;
+--accent:#5a5ae0;--accent-hover:#4646c2;--accent-soft:#f1f1fc;--me:#5a5ae0;--warn:#9a6a1f;--warn-soft:#fbf6ea;--bad:#b23a3a;--bad-soft:#fcf1f1;--ok:#3f7a3a;--ok-soft:#f0f6ef;--violet:#6b5fa8;--violet-soft:#f3f2fa;
 --serif:"Display Serif",Georgia,"Times New Roman",serif;--side:240px;--list:380px;--r:12px;--sh:0 1px 2px rgba(16,16,26,.04)}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;letter-spacing:.005em;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
@@ -102,7 +102,7 @@ details.fb>summary:hover,details.fb[open]>summary{color:var(--accent)}
 .fbform{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-top:6px;width:min(420px,86vw);box-shadow:var(--sh)}
 .fbform label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:4px}
 textarea,input[type=email]{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
-textarea:focus,input:focus{outline:3px solid #dfe3fb;border-color:var(--accent)}
+textarea:focus,input:focus{outline:3px solid #e2e2fa;border-color:var(--accent)}
 .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:7px 14px;font-weight:500;font-size:13px}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}.btn.primary:hover{background:var(--accent-hover)}.btn.full{width:100%;justify-content:center;padding:10px}
 .fbform form+form{margin-top:12px;padding-top:12px;border-top:1px solid var(--line2)}.fbform .btn{margin-top:6px}
@@ -146,7 +146,7 @@ a.item:hover{background:var(--bg)}.item .t{font-weight:500}.item .s{color:var(--
 `;
 
 // ---------- helpers ----------
-const COLORS = ['#318c99', '#6b8d2a', '#8971b8', '#a38131', '#5266eb', '#b0605a', '#5c7a8a', '#7a6a55'];
+const COLORS = ['#318c99', '#6b8d2a', '#8971b8', '#a38131', '#5a5ae0', '#b0605a', '#5c7a8a', '#7a6a55'];
 export const initials = (name: string) => name.replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
 const colorOf = (key: string) => COLORS[[...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
 export const avatar = (name: string, opts: { photo?: string; small?: boolean } = {}) =>
