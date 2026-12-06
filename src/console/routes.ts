@@ -15,6 +15,8 @@ import { CLIENT_SORTS, agentPage, clientAgentsPage, clientCostsPage, clientPeopl
 import type { CostsRepo } from '../costs/repo.js';
 import { computeCosts } from '../costs/model.js';
 import { loadFinance, monthlyHistory } from '../costs/summary.js';
+import { PLAYBOOKS, stepFields, type PlaybookRepo } from './playbook.js';
+import { playbookPage } from './views-playbook.js';
 
 export interface ConsoleDeps {
   repo: Pick<ConsoleRepo, 'consoleUser' | 'ensureOperator' | 'createLogin' | 'consumeLogin' | 'inbox' | 'timeline' | 'messageForFeedback' | 'addFeedback' | 'attachment' | 'today'
@@ -22,6 +24,8 @@ export interface ConsoleDeps {
   /** Cost rows, fees and the exchange rate, for the money views. */
   costs: Pick<CostsRepo, 'rows' | 'fees' | 'usdCad' | 'feeHistory' | 'claudeCalls'>;
   store: Store;
+  /** Rally Crew's own processes, edited by operators. Left out: no Playbook pages. */
+  playbook?: PlaybookRepo;
   /** Sends the sign-in email. No oversight BCC: a sign-in link must reach only its owner. */
   sendEmail: SendMessage | null;
   secret: string;
@@ -256,6 +260,50 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     const m = await deps.repo.messageForFeedback(req.consoleUser!.scope, req.params.id);
     return m && m.direction === 'out' ? m : null;
   }
+
+  // ---------- playbook (operators only: it's how Rally Crew works, not client data) ----------
+  type StepReq = FastifyRequest<{ Params: { id: string }; Body: Record<string, unknown> }>;
+  const playbookOk = (req: FastifyRequest) => Boolean(deps.playbook && viewer(req).operator);
+  const back = (reply: FastifyReply, playbook: string, stepId?: string) =>
+    reply.redirect(`/console/playbook/${encodeURIComponent(playbook)}?edit=1${stepId ? `#step-${stepId}` : ''}`, 303);
+
+  app.get('/console/playbook', async (req, reply) => (playbookOk(req) ? reply.redirect(`/console/playbook/${PLAYBOOKS[0].slug}`) : NOT_FOUND(reply, 'Page')));
+
+  app.get('/console/playbook/:book', async (req: FastifyRequest<{ Params: { book: string }; Querystring: { edit?: string } }>, reply) => {
+    const book = PLAYBOOKS.find((p) => p.slug === req.params.book);
+    if (!book || !playbookOk(req)) return NOT_FOUND(reply, 'Playbook');
+    const [steps, changes] = await Promise.all([deps.playbook!.steps(book.slug), deps.playbook!.changes(book.slug)]);
+    return html(reply, playbookPage({ playbook: book.slug, steps, changes }, { user: viewer(req), edit: req.query.edit === '1', now: now() }));
+  });
+
+  app.post('/console/playbook/:book/steps', async (req: FastifyRequest<{ Params: { book: string }; Body: Record<string, unknown> }>, reply) => {
+    const book = PLAYBOOKS.find((p) => p.slug === req.params.book);
+    const f = stepFields(req.body ?? {});
+    if (!book || !playbookOk(req)) return NOT_FOUND(reply, 'Playbook');
+    if (!f) return reply.code(400).send('Phase, step and who are required');
+    const id = await deps.playbook!.add(book.slug, String(req.body?.after ?? '') || null, f, req.consoleUser!.email);
+    return back(reply, book.slug, id);
+  });
+
+  app.post('/console/playbook/steps/:id', async (req: StepReq, reply) => {
+    if (!playbookOk(req)) return NOT_FOUND(reply, 'Step');
+    const f = stepFields(req.body ?? {});
+    if (!f) return reply.code(400).send('Phase, step and who are required');
+    const step = await deps.playbook!.update(req.params.id, f, req.consoleUser!.email);
+    return step ? back(reply, step.playbook, step.id) : NOT_FOUND(reply, 'Step');
+  });
+
+  app.post('/console/playbook/steps/:id/move', async (req: StepReq, reply) => {
+    if (!playbookOk(req)) return NOT_FOUND(reply, 'Step');
+    const step = await deps.playbook!.move(req.params.id, req.body?.dir === 'up' ? 'up' : 'down', req.consoleUser!.email);
+    return step ? back(reply, step.playbook, step.id) : NOT_FOUND(reply, 'Step');
+  });
+
+  app.post('/console/playbook/steps/:id/delete', async (req: StepReq, reply) => {
+    if (!playbookOk(req)) return NOT_FOUND(reply, 'Step');
+    const step = await deps.playbook!.remove(req.params.id, req.consoleUser!.email);
+    return step ? back(reply, step.playbook) : NOT_FOUND(reply, 'Step');
+  });
 
   app.post('/console/m/:id/flag', async (req: FastifyRequest<{ Params: { id: string }; Body: { note?: string } }>, reply) => {
     const m = await outbound(req);

@@ -10,6 +10,7 @@ import { migrate } from '../../scripts/migrate.js';
 import { createPgStore } from '../../src/store/pg.js';
 import { createPgConsoleRepo } from '../../src/console/repo.js';
 import { createCostsRepo } from '../../src/costs/repo.js';
+import { createPlaybookRepo } from '../../src/console/playbook.js';
 import { computeCosts } from '../../src/costs/model.js';
 import { loadFinance } from '../../src/costs/summary.js';
 import { SMS_PRICES, smsSegments } from '../../src/costs/prices.js';
@@ -29,7 +30,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql', '009_client_display_name.sql', '010_costs.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql', '009_client_display_name.sql', '010_costs.sql', '011_playbooks.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -368,4 +369,36 @@ test('costs: usage, SMS estimates (demo history excluded), Twilio actuals, fees,
   assert.deepEqual((await costs.claudeCalls(katie, from)).calls, 1);
   const k = await repo.kpis({ clientIds: [other] });
   assert.equal(k.messages, 3);
+});
+
+test('playbook: the onboarding steps are seeded; add, edit, move and delete keep the order and log every change', async () => {
+  const pb = createPlaybookRepo(pool);
+  const seeded = await pb.steps('onboarding');
+  assert.equal(seeded.length, 21);
+  assert.deepEqual(seeded.map((s) => s.position), seeded.map((_, i) => i + 1));
+  assert.equal(seeded[0]?.title, 'Book the discovery call');
+
+  const f = { phase: 'Discovery call', title: 'Send a thank-you', actor: 'rally_crew' as const, timing: 'Day 0', body: 'Short note' };
+  const id = await pb.add('onboarding', seeded[2]!.id, f, 'jan@example.com');
+  let steps = await pb.steps('onboarding');
+  assert.equal(steps[3]?.id, id);
+  assert.equal(steps.length, 22);
+  assert.equal(new Set(steps.map((s) => s.position)).size, 22, 'positions stay unique');
+  const top = await pb.add('onboarding', null, { ...f, title: 'At the top' }, 'jan@example.com');
+  assert.equal((await pb.steps('onboarding'))[0]?.id, top);
+
+  assert.equal((await pb.update(id, { ...f, title: 'Send a thank-you email' }, 'jan@example.com'))?.title, 'Send a thank-you email');
+  await pb.move(id, 'up', 'jan@example.com');
+  steps = await pb.steps('onboarding');
+  assert.equal(steps[3]?.id, id);
+  await pb.move(top, 'up', 'jan@example.com');
+  assert.equal((await pb.steps('onboarding'))[0]?.id, top, 'the first step cannot move up');
+  await pb.remove(top, 'jan@example.com');
+  assert.equal(await pb.update('not-a-uuid', f, 'x'), null);
+  assert.equal(await pb.remove('00000000-0000-0000-0000-000000000000', 'x'), null);
+
+  const log = await pb.changes('onboarding', 20);
+  assert.deepEqual(log.map((c) => c.action), ['deleted', 'moved', 'edited', 'added', 'added'], 'a move that changes nothing is not logged');
+  const deleted = (await pool.query(`SELECT before FROM playbook_changes WHERE action = 'deleted'`)).rows[0].before;
+  assert.equal(deleted.title, 'At the top', 'a deleted step is kept in the log');
 });

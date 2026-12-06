@@ -72,6 +72,7 @@ A phone-friendly web view of every conversation, served by the same Fastify serv
   - Client (`/console/clients/:slug`): Conversations (badges for escalated, pending, flagged, held, learned, CC), Agents, Costs (operators only), People.
   - Agent (`/console/clients/:slug/agents/:agent`): profile, skills (from template tools and config), knowledge by section, growth (versions and learned facts), last 30 days.
   - Conversation (`/console/c/:id`): messages plus audit events inline, via `audit_log.conversation_id`; the list beside it holds that client's conversations only.
+- Playbook (`/console/playbook/:book`, operators only): Rally Crew's own processes as a timeline, Onboarding first. Steps (`playbook_steps`, platform-wide, no client_id) are edited, moved, added and deleted in the console; every change goes to `playbook_changes`.
 - Feedback on an agent's message: 🚩 Flag (to the `feedback` table, read with `npm run feedback`) or 🧠 Teach (applied to knowledge at once as a new version).
 - Daily digest after 8am Toronto to `DIGEST_TO`, from the sweeper, once a day (`digests_sent`), skipped on quiet days.
 - Sign-in links and the digest go through the system sender, never with the oversight BCC.

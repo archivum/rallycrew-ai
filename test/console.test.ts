@@ -5,6 +5,8 @@ import { buildServer } from '../src/server.js';
 import type { ConsoleDeps } from '../src/console/routes.js';
 import type { AgentCard, AgentDetail, ClientSummary, Scope, Timeline } from '../src/console/repo.js';
 import { COOKIE, SESSION_TTL_MS, signSession } from '../src/console/auth.js';
+import { stepFields, type PlaybookChange, type PlaybookRepo, type PlaybookStep, type StepFields } from '../src/console/playbook.js';
+import { renderBody } from '../src/console/views-playbook.js';
 import { runDigest, startOfDay } from '../src/console/digest.js';
 import type { OutboundMessage } from '../src/channels/types.js';
 import { makeStore, BASE, channel } from './helpers.js';
@@ -104,16 +106,39 @@ async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'c
     feeHistory: async () => [{ amount: 300, currency: 'CAD', startsOn: '2026-12-01' }],
     claudeCalls: async () => ({ calls: 4, inputTokens: 40_000, outputTokens: 2_000 }),
   };
+  const steps: PlaybookStep[] = [
+    { id: 's1', playbook: 'onboarding', position: 1, phase: 'Discovery call', title: 'Run the call', actor: 'rally_crew', timing: 'Day 0', body: 'Open with consent.\n- **The pain:** real examples\n- `npm run onboard`', updatedAt: NOW, updatedBy: 'seed' },
+    { id: 's2', playbook: 'onboarding', position: 2, phase: 'Onboarding', title: 'Send the welcome', actor: 'platform', timing: 'Day 3', body: '<script>x</script>', updatedAt: NOW, updatedBy: 'seed' },
+  ];
+  const changes: PlaybookChange[] = [];
+  const by = (id: string) => steps.find((x) => x.id === id) ?? null;
+  const playbook = {
+    steps: async () => [...steps],
+    changes: async () => [...changes],
+    add: async (_p: string, after: string | null, f: StepFields, who: string) => {
+      const i = after ? steps.findIndex((x) => x.id === after) + 1 : 0;
+      const id = `s${steps.length + 1}`;
+      steps.splice(i, 0, { ...f, id, playbook: 'onboarding', position: i + 1, updatedAt: NOW, updatedBy: who });
+      changes.unshift({ id: `c${changes.length}`, stepId: id, action: 'added', title: f.title, by: who, at: NOW });
+      return id;
+    },
+    update: async (id: string, f: StepFields, who: string) => { const x = by(id); if (x) Object.assign(x, f, { updatedBy: who }); return x; },
+    move: async (id: string, dir: 'up' | 'down') => {
+      const i = steps.findIndex((x) => x.id === id); const j = dir === 'up' ? i - 1 : i + 1;
+      if (i < 0) return null; if (j >= 0 && j < steps.length) [steps[i], steps[j]] = [steps[j]!, steps[i]!]; return steps[dir === 'up' ? Math.max(j, 0) : Math.min(j, steps.length - 1)]!;
+    },
+    remove: async (id: string) => { const x = by(id); if (x) steps.splice(steps.indexOf(x), 1); return x; },
+  } as unknown as PlaybookRepo;
   const app = await buildServer(
     {
       store: s.store, resolveAuthToken: async () => null, publicBaseUrl: BASE, healthCheck: async () => {},
       onInbound: async () => {}, runInBackground: () => {},
-      console: { repo, costs, store: s.store, sendEmail: async (m) => { emails.push(m); return { providerMessageId: 'e1' }; }, secret: SECRET, admins: [ADMIN], baseUrl: BASE, now: () => now },
+      console: { repo, costs, playbook, store: s.store, sendEmail: async (m) => { emails.push(m); return { providerMessageId: 'e1' }; }, secret: SECRET, admins: [ADMIN], baseUrl: BASE, now: () => now },
     },
     { logger: false },
   );
   const cookie = (email: string, at = NOW) => `${COOKIE}=${encodeURIComponent(signSession(email, SECRET, at.getTime()))}`;
-  return { app, s, emails, scopes, feedback, cookie, setNow: (d: Date) => { now = d; } };
+  return { app, s, emails, scopes, feedback, cookie, steps, changes, setNow: (d: Date) => { now = d; } };
 }
 
 const form = (o: Record<string, string>) => ({ payload: new URLSearchParams(o).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
@@ -338,4 +363,47 @@ test('the 6-digit code signs in once (for home-screen apps), and guessing is cut
   for (let i = 0; i < 3; i++) await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code: '999999' }) });
   const blocked = await app.inject({ method: 'POST', url: '/console/code', ...form({ email: ADMIN, code: '999999' }) });
   assert.match(blocked.body, /Too many tries/);
+});
+
+test('playbook: operators read the timeline and edit, move, add and delete steps; client users never see it', async () => {
+  const { app, cookie, steps, changes } = await consoleApp({ users: { 'mike@example.com': { role: 'client', clientId: channel.clientId, clientSlug: 'lechi' } } });
+  const h = { cookie: cookie(ADMIN) };
+  assert.equal((await app.inject({ method: 'GET', url: '/console/playbook', headers: h })).headers.location, '/console/playbook/onboarding');
+  const page = (await app.inject({ method: 'GET', url: '/console/playbook/onboarding', headers: h })).body;
+  assert.match(page, /Run the call/);
+  assert.match(page, /<b>The pain:<\/b>/);
+  assert.match(page, /<code>npm run onboard<\/code>/);
+  assert.match(page, /&lt;script&gt;/, 'step text is escaped');
+  assert.doesNotMatch(page, /Add a step here/, 'read mode has no editing controls');
+  assert.match((await app.inject({ method: 'GET', url: '/console/playbook/onboarding?edit=1', headers: h })).body, /Add a step here/);
+  assert.equal((await app.inject({ method: 'GET', url: '/console/playbook/nope', headers: h })).statusCode, 404);
+
+  const form = (o: Record<string, string>) => ({ ...h, 'content-type': 'application/x-www-form-urlencoded', payload: new URLSearchParams(o).toString() });
+  const post = (url: string, o: Record<string, string>) => { const { payload, ...headers } = form(o); return app.inject({ method: 'POST', url, headers, payload }); };
+  const fields = { phase: 'Discovery call', title: 'Save the transcript', actor: 'rally_crew', timing: 'Day 0', body: 'Full transcript' };
+  const added = await post('/console/playbook/onboarding/steps', { ...fields, after: 's1' });
+  assert.equal(added.statusCode, 303);
+  assert.deepEqual(steps.map((x) => x.title), ['Run the call', 'Save the transcript', 'Send the welcome']);
+  assert.equal(changes[0]?.by, ADMIN);
+  assert.equal((await post('/console/playbook/onboarding/steps', { ...fields, actor: 'boss' })).statusCode, 400, 'unknown actor');
+  assert.equal((await post('/console/playbook/steps/s1', { ...fields, title: 'Run the discovery call' })).statusCode, 303);
+  assert.equal(steps[0]?.title, 'Run the discovery call');
+  await post('/console/playbook/steps/s2/move', { dir: 'up' });
+  assert.deepEqual(steps.map((x) => x.id), ['s1', 's2', 's3']);
+  await post('/console/playbook/steps/s2/delete', {});
+  assert.equal(steps.length, 2);
+  assert.equal((await post('/console/playbook/steps/missing', fields)).statusCode, 404);
+
+  const m = { cookie: cookie('mike@example.com') };
+  assert.equal((await app.inject({ method: 'GET', url: '/console/playbook/onboarding', headers: m })).statusCode, 404, 'client users never see the playbook');
+  const { payload, ...headers } = form(fields);
+  assert.equal((await app.inject({ method: 'POST', url: '/console/playbook/steps/s1', headers: { ...headers, cookie: m.cookie }, payload })).statusCode, 404);
+  assert.doesNotMatch((await app.inject({ method: 'GET', url: '/console/clients/lechi', headers: m })).body, /Playbook/);
+});
+
+test('playbook step text: bullets, bold and code, escaped; forms are cleaned', () => {
+  assert.equal(renderBody('Hi <b>\n- one\n- **two**\n\nUse `x`'), '<p>Hi &lt;b&gt;</p><ul><li>one</li><li><b>two</b></li></ul><p>Use <code>x</code></p>');
+  assert.equal(stepFields({ phase: ' A ', title: 'B', actor: 'client', body: 'x\r\ny' })?.body, 'x\ny');
+  assert.equal(stepFields({ phase: 'A', title: '', actor: 'client' }), null);
+  assert.equal(stepFields({ phase: 'A', title: 'B', actor: 'nobody' }), null);
 });

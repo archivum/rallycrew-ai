@@ -13,6 +13,7 @@ import { expireApprovals, handleApprovalReply } from './approvals/service.js';
 import { flushOutbox } from './delivery.js';
 import { withUsageRecording } from './costs/record.js';
 import { createCostsRepo } from './costs/repo.js';
+import { createPlaybookRepo } from './console/playbook.js';
 import { syncTwilioUsage, twilioUsageFetcher } from './costs/twilio-usage.js';
 import { digestMoney } from './costs/summary.js';
 
@@ -65,7 +66,7 @@ const app = await buildServer({
   publicBaseUrl: config.publicBaseUrl,
   emailWebhookSecret: config.emailWebhookSecret,
   console: config.consoleSecret
-    ? { repo: consoleRepo, costs: costsRepo, store, sendEmail: systemEmail, secret: config.consoleSecret, admins: config.consoleAdmins, baseUrl: config.publicBaseUrl }
+    ? { repo: consoleRepo, costs: costsRepo, playbook: createPlaybookRepo(pool), store, sendEmail: systemEmail, secret: config.consoleSecret, admins: config.consoleAdmins, baseUrl: config.publicBaseUrl }
     : null,
   healthCheck: async () => {
     await pool.query('SELECT 1');

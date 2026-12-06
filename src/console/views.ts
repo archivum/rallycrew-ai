@@ -27,6 +27,8 @@ const PATHS: Record<string, string> = {
   minus: '<circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
   phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
 };
 export const ic = (name: string) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] ?? ''}</svg>`;
@@ -150,6 +152,25 @@ details.sec>summary::-webkit-details-marker{display:none}details.sec>summary .n{
 .prose{padding:12px 16px;color:var(--ink2);font-size:13.5px}.prose p{margin:0 0 8px}.prose b{color:var(--ink);font-weight:600}
 .note{color:var(--mute);font-size:12px;padding:0 16px 12px}
 .tabbar{display:none}
+.pbwrap{max-width:760px}.pbhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.pbhead .btn{margin-top:10px}
+.pbblurb{color:var(--ink2);margin:4px 0 14px;max-width:62ch}
+.pbsum{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--mute);font-size:12.5px;padding:10px 0 18px;border-bottom:1px solid var(--line2);margin-bottom:18px}
+.pblegend{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.pblegend small{margin-right:6px}
+ol.pb{list-style:none;margin:0 0 24px;padding:0 0 0 44px;position:relative}ol.pb:before{content:"";position:absolute;left:15px;top:8px;bottom:8px;width:2px;background:var(--line)}
+.pbphase{margin:6px 0 12px -44px;position:relative}.pbphase span{display:inline-block;background:var(--ink);color:#fff;font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:3px 11px}
+.pbstep{position:relative;margin-bottom:14px}.pbn{position:absolute;left:-44px;top:12px;width:32px;height:32px;border-radius:50%;background:var(--surface);border:2px solid var(--accent);color:var(--accent);display:grid;place-items:center;font-weight:600;font-size:13px;font-variant-numeric:tabular-nums}
+.pbcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:12px 16px}
+.pbtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.pbtop h3{margin:0;font-size:15.5px;font-weight:600;line-height:1.35}
+.pbwhen{flex:none;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pbmeta{margin:4px 0 6px}.pbbody{color:var(--ink2);font-size:13.5px}.pbbody p{margin:0 0 6px}.pbbody ul{margin:0 0 6px;padding-left:18px}.pbbody li{margin:2px 0}.pbbody b{color:var(--ink);font-weight:600}
+.pbbody code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--sunk);border:1px solid var(--line2);border-radius:5px;padding:1px 5px;word-break:break-word}
+.pbby{color:var(--faint);font-size:11.5px;margin-top:4px}
+.pbtools{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)}.pbtools form{margin:0}.pbtools .btn{padding:5px 11px}.pbtools .btn[disabled]{opacity:.4;cursor:default}
+.pbedit[open]{flex-basis:100%;order:2}.pbedit>summary{list-style:none;display:inline-flex}.pbedit>summary::-webkit-details-marker{display:none}.pbedit[open]>summary{margin-bottom:10px}
+.pbgap{margin:-4px 0 14px}.pbadd>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:12.5px;font-weight:500;cursor:pointer}.pbadd>summary::-webkit-details-marker{display:none}
+.pbadd[open]{background:var(--surface);border:1px dashed var(--accent);border-radius:var(--r);padding:12px 16px}.pbadd[open]>summary{margin-bottom:10px}
+.pbform label{display:block;font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:10px}.pbform input,.pbform select{display:block;width:100%;font:inherit;font-weight:400;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);margin-top:4px}
+.pbform textarea{margin-top:4px;font-weight:400}.pbgrid{display:grid;grid-template-columns:2fr 1fr;gap:10px}
 @media (max-width:860px){
   .side{display:none}.list{width:100%;border-right:0}
   .has-detail .list{display:none}.no-detail .detail{display:none}
@@ -193,7 +214,7 @@ try{const t=await (await fetch(location.href,{credentials:'same-origin'})).text(
 if(m&&m[1]!==document.querySelector('meta[name=v]').content)location.reload()}catch(e){}},${ms});</script>`;
 
 // ---------- shell ----------
-export type Nav = 'overview' | 'clients';
+export type Nav = 'overview' | 'clients' | 'playbook';
 /**
  * Who is looking: an operator (Rally Crew, every client) or a client user, shown their own company's
  * name. `home` is a client user's own client page.
@@ -214,7 +235,7 @@ const brandFor = (v: Viewer) => (v.operator || !v.org ? BRAND : `<div class="bra
 export function shell(title: string, content: string, o: ShellOpts): string {
   // Operators move between the platform overview and the clients; a client user only has their own client.
   const items: [Nav, string, string, string, number?][] = o.user.operator
-    ? [['overview', '/console', 'grid', 'Overview', o.attention], ['clients', '/console/clients', 'list', 'Clients']]
+    ? [['overview', '/console', 'grid', 'Overview', o.attention], ['clients', '/console/clients', 'list', 'Clients'], ['playbook', '/console/playbook', 'route', 'Playbook']]
     : [['clients', o.user.home ?? '/console', 'chat', 'Conversations']];
   const nav = items.map(([k, href, icon, label, count]) => `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}${count ? `<span class="count">${count}</span>` : ''}</a>`).join('');
   const tabs = items.map(([k, href, icon, label]) => `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}</a>`).join('');

@@ -30,6 +30,9 @@ export async function buildServer(deps: ServerDeps, opts: FastifyServerOptions =
   await app.register(twilioRoutes, deps);
   await app.register(emailRoutes, { ...deps, emailWebhookSecret: deps.emailWebhookSecret ?? null });
   await app.register(personaRoutes, { store: deps.store });
-  if (deps.console) await app.register(consoleRoutes, deps.console);
+  if (deps.console) {
+    await app.register(consoleRoutes, deps.console);
+    app.get('/', async (_req, reply) => reply.redirect('/console'));
+  }
   return app;
 }

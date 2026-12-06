@@ -1,5 +1,7 @@
 # Client onboarding playbook
 
+> The living version is in the console under **Playbook → Onboarding** (`/console/playbook/onboarding`), where steps are edited, reordered and logged. Improve it there; this file keeps the original reference.
+
 From first call to a live agent. Steps 1–6 are done by hand for now (Jan plus a Claude conversation). Step 7 runs on the platform.
 
 ## 1. Before the call: pre-call email
