@@ -180,8 +180,9 @@ try {
   if (args.includes('--remove-history') || args.includes('--reset-history')) console.log(`Removed ${await removeHistory()} made-up conversation(s).`);
 
   const has = (await db.query(`SELECT 1 FROM messages WHERE client_id = $1 AND provider_message_id LIKE $2 LIMIT 1`, [clientId, `${DEMO}%`])).rowCount;
-  if (!has && !args.includes('--remove-history')) {
-    if (!smsChannelId) fail('Katie has no SMS channel yet: pass --phone the first time.');
+  // The made-up history needs her SMS channel; without one (e.g. on staging) it's skipped.
+  if (!has && !smsChannelId) console.log('No SMS channel for Katie, so no made-up history (pass --phone to add it).');
+  if (!has && smsChannelId && !args.includes('--remove-history')) {
     const ago = (min: number) => new Date(Date.now() - min * 60_000);
     let n = 0;
     for (const t of THREADS) {
