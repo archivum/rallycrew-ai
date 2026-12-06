@@ -10,9 +10,12 @@ import { buildSystem } from './prompt.js';
 import { contactStaff, deliver } from '../delivery.js';
 import { allowedTools } from './templates.js';
 import { AGENT_TOOLS, parseToolCall, type ToolCall } from './tools.js';
+import type { UsageContext } from '../costs/record.js';
 
 export type CreateMessage = (
   params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming,
+  /** Who the call is for, so its cost is recorded against that client and agent. */
+  usage?: UsageContext,
 ) => Promise<Anthropic.Beta.BetaMessage>;
 
 export interface AgentDeps {
@@ -231,7 +234,9 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
         params.betas = ['server-side-fallback-2026-07-01'];
         params.fallbacks = 'default';
       }
-      const response = await deps.createMessage(params);
+      const response = await deps.createMessage(params, {
+        clientId: channel.clientId, agentId: channel.agentId, conversationId: job.conversationId, purpose: session ? 'onboarding' : 'reply',
+      });
       log.info({ client_id: channel.clientId, agent: tag, stop_reason: response.stop_reason, usage: response.usage }, 'model turn');
 
       if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') {

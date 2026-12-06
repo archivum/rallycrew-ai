@@ -413,6 +413,14 @@ export function createPgStore(pool: pg.Pool): Store {
       ]);
     },
 
+    async recordUsage(e) {
+      await pool.query(
+        `INSERT INTO usage_events (client_id, agent_id, conversation_id, purpose, model, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, cost_usd)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [e.clientId, e.agentId, e.conversationId ?? null, e.purpose, e.model, e.inputTokens, e.outputTokens, e.cacheWriteTokens, e.cacheReadTokens, e.costUsd],
+      );
+    },
+
     async activeSession(clientId, agentId, address) {
       const { rows } = await pool.query(
         // The session belongs to the person: they can answer by email or text from any of their addresses.

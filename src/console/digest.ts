@@ -3,6 +3,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { SendMessage } from '../channels/types.js';
 import type { ConsoleRepo } from './repo.js';
+import type { DigestMoney } from '../costs/summary.js';
 
 export const DIGEST_TZ = 'America/Toronto';
 export const DIGEST_HOUR = 8;
@@ -15,6 +16,8 @@ export interface DigestDeps {
   fromAddress?: string;
   now?: () => Date;
   log: FastifyBaseLogger;
+  /** Yesterday's spend and clients below their target margin, when cost data is available. */
+  money?: (from: Date, to: Date) => Promise<DigestMoney>;
 }
 
 /** Wall-clock parts of `d` in `tz`. */
@@ -49,13 +52,17 @@ export async function runDigest(deps: DigestDeps): Promise<'sent' | 'quiet' | 's
     const to = startOfDay(today, DIGEST_TZ);
     const midYesterday = new Date(to.getTime() - 12 * 3600 * 1000);
     const yesterday = startOfDay(localDay(midYesterday, DIGEST_TZ), DIGEST_TZ);
-    const [stats, open] = await Promise.all([deps.repo.digestStats(yesterday, to), deps.repo.today({ clientIds: null })]);
+    const [stats, open, money] = await Promise.all([
+      deps.repo.digestStats(yesterday, to), deps.repo.today({ clientIds: null }),
+      // Money is a bonus: the digest still goes out without it.
+      deps.money ? deps.money(yesterday, to).catch((err) => { deps.log.error({ client_id: null, err }, 'digest money failed'); return undefined; }) : undefined,
+    ]);
     const active = stats.agents.filter((a) => a.inbound + a.outbound + a.escalations + a.approvals + a.learned + a.flags > 0);
     const attention = open.approvals.length + open.flags.length + open.problems.length;
     if (!active.length && !attention) return 'quiet';
     await deps.sendEmail({
       channel: 'email', from: deps.fromAddress ?? 'console@agents.rallycrew.ai', to: deps.to[0]!,
-      body: digestText(localDay(yesterday, DIGEST_TZ), active, open, deps.baseUrl),
+      body: digestText(localDay(yesterday, DIGEST_TZ), active, open, deps.baseUrl, money),
       email: { subject: `Rally Crew daily: ${active.reduce((s, a) => s + a.conversations, 0)} conversations${attention ? `, ${attention} need attention` : ''}`, fromName: 'Rally Crew', bcc: deps.to.slice(1) },
     });
     return 'sent';
@@ -68,7 +75,7 @@ export async function runDigest(deps: DigestDeps): Promise<'sent' | 'quiet' | 's
 type Stats = Awaited<ReturnType<ConsoleRepo['digestStats']>>['agents'];
 type Open = Awaited<ReturnType<ConsoleRepo['today']>>;
 
-export function digestText(day: string, active: Stats, open: Open, baseUrl: string): string {
+export function digestText(day: string, active: Stats, open: Open, baseUrl: string, money?: DigestMoney): string {
   const lines = [`Yesterday (${day}):`, ''];
   if (!active.length) lines.push('No agent activity.');
   for (const a of active) {
@@ -82,6 +89,10 @@ export function digestText(day: string, active: Stats, open: Open, baseUrl: stri
     ...open.problems.map((x) => `- ${x.action === 'escalation_undelivered' ? "Escalation couldn't be delivered" : 'Message not answered (agent not live)'} (${x.clientSlug})`),
   ];
   if (attention.length) lines.push('', 'Needs attention:', ...attention);
+  if (money) {
+    lines.push('', `Spent yesterday: $${money.spent.toFixed(2)} CAD (Claude and texts).`);
+    for (const b of money.below) lines.push(`- ${b.name} is on track for a ${Math.round(b.margin * 100)}% margin this month (target ${Math.round(b.target * 100)}%).`);
+  }
   lines.push('', `Open the console: ${baseUrl}/console`);
   return lines.join('\n');
 }

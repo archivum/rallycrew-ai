@@ -9,6 +9,10 @@ import pg from 'pg';
 import { migrate } from '../../scripts/migrate.js';
 import { createPgStore } from '../../src/store/pg.js';
 import { createPgConsoleRepo } from '../../src/console/repo.js';
+import { createCostsRepo } from '../../src/costs/repo.js';
+import { computeCosts } from '../../src/costs/model.js';
+import { loadFinance } from '../../src/costs/summary.js';
+import { SMS_PRICES, smsSegments } from '../../src/costs/prices.js';
 import { readFileSync } from 'node:fs';
 import type { ChannelRecord, Store } from '../../src/store/types.js';
 
@@ -25,7 +29,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql', '009_client_display_name.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql', '009_client_display_name.sql', '010_costs.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -254,7 +258,7 @@ test('attachments: only those on messages not yet answered', async () => {
 test('console: sign-ins once, scoped inbox and timeline, feedback, backfill, digest once a day', async () => {
   const repo = createPgConsoleRepo(pool);
   await repo.ensureOperator('jan@example.com');
-  assert.deepEqual(await repo.consoleUser('jan@example.com'), { role: 'operator', clientId: null, clientName: null });
+  assert.deepEqual(await repo.consoleUser('jan@example.com'), { role: 'operator', clientId: null, clientName: null, clientSlug: null });
   // Client users: see one client, under its short name when it has one.
   assert.equal(await repo.upsertConsoleUser('Nader@Example.com', 'nope'), 'no-client');
   assert.equal(await repo.upsertConsoleUser('Nader@Example.com', 'lechi'), 'ok');
@@ -306,4 +310,62 @@ test('console: sign-ins once, scoped inbox and timeline, feedback, backfill, dig
   assert.ok(stats.agents[0].conversations >= 1 && stats.agents[0].escalations >= 1);
   assert.equal(await repo.claimDigest('2026-12-05'), true);
   assert.equal(await repo.claimDigest('2026-12-05'), false);
+});
+
+test('costs: usage, SMS estimates (demo history excluded), Twilio actuals, fees, fixed costs, finance', async () => {
+  const costs = createCostsRepo(pool);
+  const repo = createPgConsoleRepo(pool);
+  const other = (await pool.query(`INSERT INTO clients (slug, legal_name, display_name) VALUES ('aats', 'Advanced Accounting', 'TaxAtoZ') RETURNING id`)).rows[0].id;
+  const katie = (await pool.query(`INSERT INTO agents (client_id, slug, template, config, knowledge) VALUES ($1, 'intake', 'intake', '{"persona_name":"Katie"}', 'About\n- Founded 2005') RETURNING id`, [other])).rows[0].id;
+  await pool.query(`INSERT INTO channels (client_id, agent_id, type, address, provider, provider_ref) VALUES ($1, $2, 'sms', '+13655139370', 'twilio', 'AC_aats')`, [other, katie]);
+  const ch = (await store.findChannel('sms', '+13655139370'))!;
+  const from = new Date(Date.now() - 3600_000);
+
+  await store.recordUsage({ clientId: other, agentId: katie, purpose: 'reply', model: 'claude-sonnet-5-5', inputTokens: 1000, outputTokens: 100, cacheWriteTokens: 0, cacheReadTokens: 0, costUsd: 0.25 });
+  const long = 'x'.repeat(200);
+  const inbound = await store.recordInbound({ channel: ch, from: '+14165550199', body: long, providerMessageId: 'SMcost1' });
+  await store.recordOutbound({ clientId: other, conversationId: inbound!.conversationId, body: 'Thanks!', providerMessageId: 'SMcost2' });
+  await store.recordOutbound({ clientId: other, conversationId: inbound!.conversationId, body: 'fake demo reply', providerMessageId: 'demo-aats-1' });
+
+  const rows = await costs.rows(from, new Date(Date.now() + 60_000), [other]);
+  assert.equal(rows.claude.reduce((s, x) => s + x.usd, 0), 0.25);
+  const est = rows.smsEstimate.reduce((s, x) => s + x.usd, 0);
+  assert.ok(Math.abs(est - (smsSegments(long) * SMS_PRICES.inPerSegment + SMS_PRICES.outPerSegment)) < 1e-6, 'segments priced the same in SQL; demo rows skipped');
+  assert.deepEqual(rows.numbers, [{ clientId: other, agentId: katie, count: 1 }]);
+  assert.ok(rows.activeClientIds.includes(other));
+
+  await costs.upsertProviderCost({ clientId: other, day: rows.smsEstimate[0]!.day, provider: 'twilio', category: 'totalprice', usd: 1, quantity: null });
+  await costs.upsertProviderCost({ clientId: other, day: rows.smsEstimate[0]!.day, provider: 'twilio', category: 'totalprice', usd: 2, quantity: null });
+  const withActual = computeCosts(await costs.rows(from, new Date(Date.now() + 60_000), [other])).get(other)!;
+  assert.equal(withActual.messaging, 2, 'the synced day uses the (updated) actual bill');
+  assert.deepEqual(await costs.twilioAccounts().then((a) => a.filter((x) => x.clientId === other)), [{ clientId: other, account: 'AC_aats' }]);
+
+  assert.equal(await costs.setFee('aats', 450, 'CAD', null), true);
+  assert.equal(await costs.setFee('nope', 450, 'CAD', null), false);
+  assert.equal((await costs.fees(new Date())).get(other)?.amount, 450);
+  await costs.addFixed('Railway', 20, null);
+  assert.equal((await costs.listFixed())[0]?.monthlyUsd, 20);
+  await costs.setUsdCad(1.4);
+  assert.equal(await costs.usdCad(), 1.4);
+  assert.equal(await costs.setTargetMargin('aats', 0.75), true);
+
+  const clients = await repo.clientList({ clientIds: null });
+  const aats = clients.find((c) => c.slug === 'aats')!;
+  assert.equal(aats.name, 'TaxAtoZ');
+  assert.equal(aats.targetMargin, 0.75);
+  assert.deepEqual(aats.agents.map((a) => a.persona), ['Katie']);
+  assert.equal((await repo.clientList({ clientIds: [other] })).length, 1, 'scoped');
+  const f = await loadFinance(costs, clients, new Date());
+  assert.equal(f.clients.get(other)?.fee, 450);
+  assert.ok(f.fixedMonthly > 27 && f.fixedMonthly < 29, 'Railway $20 at 1.4');
+  assert.equal(f.revenueMonthly, 450);
+
+  const detail = (await repo.agentDetail(other, 'intake'))!;
+  assert.equal(detail.persona, 'Katie');
+  assert.equal(detail.version, 1);
+  assert.equal(detail.stats.inbound, 1);
+  assert.equal(await repo.agentDetail(other, 'nope'), null);
+  assert.deepEqual((await costs.claudeCalls(katie, from)).calls, 1);
+  const k = await repo.kpis({ clientIds: [other] });
+  assert.equal(k.messages, 3);
 });

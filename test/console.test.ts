@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pino from 'pino';
 import { buildServer } from '../src/server.js';
 import type { ConsoleDeps } from '../src/console/routes.js';
-import type { Scope, Timeline } from '../src/console/repo.js';
+import type { AgentCard, AgentDetail, ClientSummary, Scope, Timeline } from '../src/console/repo.js';
 import { COOKIE, SESSION_TTL_MS, signSession } from '../src/console/auth.js';
 import { runDigest, startOfDay } from '../src/console/digest.js';
 import type { OutboundMessage } from '../src/channels/types.js';
@@ -39,8 +39,27 @@ function timeline(): Timeline {
   };
 }
 
+const CLIENTS: ClientSummary[] = [
+  { id: channel.clientId, slug: 'lechi', name: 'Le Chi <Props>', status: 'active', timezone: 'America/Toronto', targetMargin: 0.8, agents: [{ id: channel.agentId, slug: 'pm', persona: 'Kira' }],
+    lastActivity: NOW, pending: 1, flags: 0, escalations: 1, problems: 0, onboarding: 0 },
+  { id: 'other-client', slug: 'other', name: 'Other Co', status: 'active', timezone: 'America/Toronto', targetMargin: 0.8, agents: [], lastActivity: null, pending: 0, flags: 0, escalations: 0, problems: 0, onboarding: 0 },
+];
+const AGENT_CARD: AgentCard = { id: channel.agentId, slug: 'pm', template: 'property_manager', status: 'active', persona: 'Kira', hasPhoto: false, channels: [{ type: 'sms', address: '+14165550000' }], conversations30d: 3 };
+const AGENT_DETAIL: AgentDetail = {
+  ...AGENT_CARD, clientId: channel.clientId, config: { persona_name: 'Kira', personality: 'Calm <and> kind', rules: ['No pets'] },
+  knowledge: 'House rules\n- Garbage goes out Tuesday\n- Quiet after 10pm\nContacts\n- Plumber Dave 416-555-0101',
+  version: 3,
+  versions: [
+    { version: 3, changedBy: 'jan@example.com', note: null, at: NOW, knowledge: 'House rules\n- Garbage goes out Tuesday\n- Quiet after 10pm\nContacts\n- Plumber Dave 416-555-0101' },
+    { version: 2, changedBy: 'seed', note: 'first rules', at: new Date(NOW.getTime() - 86_400_000), knowledge: 'House rules\n- Garbage goes out Tuesday' },
+  ],
+  updates: [{ kind: 'fact', payload: { topic: '', fact: 'Plumber <Dave>' }, status: 'applied', proposedBy: '+14165550100', at: NOW }],
+  learnedByWeek: [{ week: '2026-11-30', n: 1 }],
+  stats: { conversations: 3, inbound: 7, outbound: 5, escalations: 1, approvals: 0, flags: 0 },
+};
+
 /** The console over a fake repo that records which scope each read used. */
-async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'client'; clientId: string | null; clientName?: string }> } = {}) {
+async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'client'; clientId: string | null; clientName?: string; clientSlug?: string }> } = {}) {
   const s = makeStore();
   const users = new Map(Object.entries(opts.users ?? {}));
   const logins = new Map<string, { email: string; expiresAt: Date; used: boolean }>();
@@ -71,12 +90,25 @@ async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'c
     addFeedback: async (f) => { feedback.push(f); },
     attachment: async () => null,
     today: async (scope) => { scopes.push(scope); return { approvals: [], sessions: [], flags: [], problems: [] }; },
+    clientList: async (scope) => { scopes.push(scope); return CLIENTS.filter((c) => scope.clientIds === null || scope.clientIds.includes(c.id)); },
+    clientBySlug: async (scope, slug) => { scopes.push(scope); return CLIENTS.find((c) => c.slug === slug && (scope.clientIds === null || scope.clientIds.includes(c.id))) ?? null; },
+    agentCards: async () => [AGENT_CARD],
+    people: async () => [{ name: 'Mike LeChi', phone: '+14165550100', email: null, roles: ['owner', 'approver'] }],
+    agentDetail: async (_clientId, slug) => (slug === 'pm' ? AGENT_DETAIL : null),
+    kpis: async (scope) => { scopes.push(scope); return { clients: 1, agents: 1, conversations: 3, messages: 12, escalations: 1 }; },
+  };
+  const costs: ConsoleDeps['costs'] = {
+    rows: async (from, to) => ({ from, to, claude: [{ clientId: channel.clientId, agentId: channel.agentId, day: '2026-12-05', usd: 1.5 }], smsEstimate: [], twilioActual: [], numbers: [], fixedMonthlyUsd: 0, activeClientIds: [channel.clientId] }),
+    fees: async () => new Map([[channel.clientId, { clientId: channel.clientId, amount: 300, currency: 'CAD' as const, startsOn: '2026-12-01' }]]),
+    usdCad: async () => 1.4,
+    feeHistory: async () => [{ amount: 300, currency: 'CAD', startsOn: '2026-12-01' }],
+    claudeCalls: async () => ({ calls: 4, inputTokens: 40_000, outputTokens: 2_000 }),
   };
   const app = await buildServer(
     {
       store: s.store, resolveAuthToken: async () => null, publicBaseUrl: BASE, healthCheck: async () => {},
       onInbound: async () => {}, runInBackground: () => {},
-      console: { repo, store: s.store, sendEmail: async (m) => { emails.push(m); return { providerMessageId: 'e1' }; }, secret: SECRET, admins: [ADMIN], baseUrl: BASE, now: () => now },
+      console: { repo, costs, store: s.store, sendEmail: async (m) => { emails.push(m); return { providerMessageId: 'e1' }; }, secret: SECRET, admins: [ADMIN], baseUrl: BASE, now: () => now },
     },
     { logger: false },
   );
@@ -137,32 +169,75 @@ test('tampered, expired and no-longer-allowed sessions are rejected', async () =
 });
 
 test('a client user only ever queries their own client', async () => {
-  const { app, cookie, scopes } = await consoleApp({ users: { 'mike@example.com': { role: 'client', clientId: 'other-client' } } });
+  const { app, cookie, scopes } = await consoleApp({ users: { 'mike@example.com': { role: 'client', clientId: 'other-client', clientSlug: 'other' } } });
   const c = { cookie: cookie('mike@example.com') };
-  await app.inject({ method: 'GET', url: '/console', headers: c });
-  await app.inject({ method: 'GET', url: '/console/today', headers: c });
+  const home = await app.inject({ method: 'GET', url: '/console', headers: c });
+  assert.equal(home.headers.location, '/console/clients/other', 'the overview sends them to their own client');
+  assert.equal((await app.inject({ method: 'GET', url: '/console/clients', headers: c })).headers.location, '/console/clients/other');
+  assert.equal((await app.inject({ method: 'GET', url: '/console/clients/lechi', headers: c })).statusCode, 404, "another client's page is not found");
+  assert.equal((await app.inject({ method: 'GET', url: '/console/clients/lechi/agents/pm', headers: c })).statusCode, 404);
   const conv = await app.inject({ method: 'GET', url: `/console/c/${CONV}`, headers: c });
   assert.equal(conv.statusCode, 404, "another client's conversation is not found");
   assert.ok(scopes.length >= 3 && scopes.every((s) => JSON.stringify(s.clientIds) === '["other-client"]'));
 });
 
 test("a client user sees their own company's name and none of Rally Crew's internals", async () => {
-  const { app, cookie } = await consoleApp({ users: { 'nader@example.com': { role: 'client', clientId: channel.clientId, clientName: 'TaxAtoZ' } } });
+  const { app, cookie } = await consoleApp({ users: { 'nader@example.com': { role: 'client', clientId: channel.clientId, clientName: 'TaxAtoZ', clientSlug: 'lechi' } } });
   const c = { cookie: cookie('nader@example.com') };
-  const today = await app.inject({ method: 'GET', url: '/console/today', headers: c });
-  assert.equal(today.statusCode, 200);
-  assert.match(today.body, /TaxAtoZ<small>with Rally Crew/);
-  assert.doesNotMatch(today.body, /Onboarding|Problems/);
+  const page = await app.inject({ method: 'GET', url: '/console/clients/lechi', headers: c });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /TaxAtoZ<small>with Rally Crew/);
+  assert.doesNotMatch(page.body, /\/costs"|Overview/, 'no costs tab and no platform overview');
+  assert.equal((await app.inject({ method: 'GET', url: '/console/clients/lechi/costs', headers: c })).statusCode, 404);
+  const agent = await app.inject({ method: 'GET', url: '/console/clients/lechi/agents/pm', headers: c });
+  assert.equal(agent.statusCode, 200);
+  assert.doesNotMatch(agent.body, /lechi\.pm|Claude call/, 'no internal names or costs');
   const conv = await app.inject({ method: 'GET', url: `/console/c/${CONV}`, headers: c });
   assert.equal(conv.statusCode, 200);
-  assert.match(conv.body, /with Kira</);
+  assert.match(conv.body, />Kira</);
   assert.doesNotMatch(conv.body, /lechi\.pm/, 'internal agent names stay hidden');
+});
 
-  const { app: opApp, cookie: opCookie } = await consoleApp();
-  const opToday = await opApp.inject({ method: 'GET', url: '/console/today', headers: { cookie: opCookie(ADMIN) } });
-  assert.match(opToday.body, /Agent console/);
-  assert.match(opToday.body, /Onboarding/);
-  assert.match(opToday.body, /Problems/);
+test('operators get the platform overview, the clients list and each client page', async () => {
+  const { app, cookie } = await consoleApp();
+  const h = { cookie: cookie(ADMIN) };
+  const overview = await app.inject({ method: 'GET', url: '/console', headers: h });
+  assert.equal(overview.statusCode, 200);
+  assert.match(overview.body, /Agent console/);
+  assert.match(overview.body, /Needs attention/);
+  assert.match(overview.body, /Le Chi &lt;Props&gt;/, 'client names are escaped');
+  assert.match(overview.body, /1 escalation/);
+  assert.match(overview.body, /Fees per month/);
+  assert.doesNotMatch(overview.body, /class="chips"/, 'no client filter chips');
+  assert.equal((await app.inject({ method: 'GET', url: '/console/today', headers: h })).headers.location, '/console');
+  assert.equal((await app.inject({ method: 'GET', url: '/console?client=lechi', headers: h })).headers.location, '/console/clients/lechi');
+
+  const list = await app.inject({ method: 'GET', url: '/console/clients?q=other', headers: h });
+  assert.match(list.body, /Other Co/);
+  assert.doesNotMatch(list.body, /Le Chi/);
+
+  const conversations = await app.inject({ method: 'GET', url: '/console/clients/lechi', headers: h });
+  assert.equal(conversations.statusCode, 200);
+  assert.match(conversations.body, /href="\/console\/clients\/lechi\/costs"/);
+  const costs = await app.inject({ method: 'GET', url: '/console/clients/lechi/costs', headers: h });
+  assert.equal(costs.statusCode, 200);
+  assert.match(costs.body, /Suggested fee/);
+  assert.match(costs.body, /\$300/);
+  for (const tab of ['agents', 'people']) assert.equal((await app.inject({ method: 'GET', url: `/console/clients/lechi/${tab}`, headers: h })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'GET', url: '/console/clients/nope', headers: h })).statusCode, 404);
+});
+
+test("the agent page shows skills, knowledge by section and how she's grown", async () => {
+  const { app, cookie } = await consoleApp();
+  const res = await app.inject({ method: 'GET', url: '/console/clients/lechi/agents/pm', headers: { cookie: cookie(ADMIN) } });
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /Calm &lt;and&gt; kind/);
+  assert.match(res.body, /Hands anything about money.*to Mike LeChi/);
+  assert.match(res.body, /House rules<span class="n">2 facts/);
+  assert.match(res.body, /Version 3: \+2 facts/);
+  assert.match(res.body, /Learned: Plumber &lt;Dave&gt;/);
+  assert.match(res.body, /4 Claude calls/);
+  assert.equal((await app.inject({ method: 'GET', url: '/console/clients/lechi/agents/nope', headers: { cookie: cookie(ADMIN) } })).statusCode, 404);
 });
 
 test('the conversation page escapes everything people wrote', async () => {

@@ -73,6 +73,48 @@ export interface DigestStats {
   agents: { clientSlug: string; agentSlug: string; persona: string | null; conversations: number; inbound: number; outbound: number; escalations: number; approvals: number; learned: number; flags: number }[];
 }
 
+export interface ClientSummary {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  timezone: string;
+  targetMargin: number;
+  agents: { id: string; slug: string; persona: string | null }[];
+  lastActivity: Date | null;
+  pending: number;
+  flags: number;
+  escalations: number;
+  problems: number;
+  onboarding: number;
+}
+
+export interface AgentCard {
+  id: string;
+  slug: string;
+  template: string;
+  status: string;
+  persona: string | null;
+  hasPhoto: boolean;
+  channels: { type: string; address: string }[];
+  conversations30d: number;
+}
+
+export interface PersonRow { name: string | null; phone: string | null; email: string | null; roles: string[] }
+
+export interface AgentDetail extends AgentCard {
+  clientId: string;
+  config: Record<string, unknown>;
+  knowledge: string;
+  version: number;
+  versions: { version: number; changedBy: string | null; note: string | null; at: Date; knowledge: string }[];
+  updates: { kind: string; payload: Record<string, unknown>; status: string; proposedBy: string; at: Date }[];
+  learnedByWeek: { week: string; n: number }[];
+  stats: { conversations: number; inbound: number; outbound: number; escalations: number; approvals: number; flags: number };
+}
+
+export interface Kpis { clients: number; agents: number; conversations: number; messages: number; escalations: number }
+
 const SCOPE_SQL = (col: string, n: number) => `($${n}::uuid[] IS NULL OR ${col} = ANY($${n}::uuid[]))`;
 
 /** Conversations with this person (all their channels) for the same agent, or just the one for strangers. */
@@ -98,13 +140,13 @@ const n = (v: unknown) => Number(v ?? 0);
 
 export function createPgConsoleRepo(pool: pg.Pool) {
   return {
-    async consoleUser(email: string): Promise<{ role: 'operator' | 'client'; clientId: string | null; clientName?: string | null } | null> {
+    async consoleUser(email: string): Promise<{ role: 'operator' | 'client'; clientId: string | null; clientName?: string | null; clientSlug?: string | null } | null> {
       const { rows } = await pool.query(
-        `SELECT u.role, u.client_id, COALESCE(cl.display_name, cl.legal_name) AS client_name
+        `SELECT u.role, u.client_id, COALESCE(cl.display_name, cl.legal_name) AS client_name, cl.slug AS client_slug
            FROM console_users u LEFT JOIN clients cl ON cl.id = u.client_id WHERE u.email = lower($1)`,
         [email],
       );
-      return rows[0] ? { role: rows[0].role, clientId: rows[0].client_id, clientName: rows[0].client_name } : null;
+      return rows[0] ? { role: rows[0].role, clientId: rows[0].client_id, clientName: rows[0].client_name, clientSlug: rows[0].client_slug } : null;
     },
 
     async listConsoleUsers(): Promise<{ email: string; role: string; clientSlug: string | null; createdAt: Date }[]> {
@@ -244,6 +286,103 @@ export function createPgConsoleRepo(pool: pg.Pool) {
         clientId: h.client_id, agentId: h.agent_id, clientSlug: h.client_slug, agentSlug: h.agent_slug, persona: h.persona, timezone: h.timezone,
         personName: h.person_name, roles: h.roles, counterparts: h.counterparts ?? [], phone: h.phone, emails: h.emails ?? [], threads, items,
       };
+    },
+
+    /** Every client in scope with what needs attention, for the overview and the clients list. */
+    async clientList(scope: Scope): Promise<ClientSummary[]> {
+      const { rows } = await pool.query(
+        `SELECT cl.id, cl.slug, COALESCE(cl.display_name, cl.legal_name) AS name, cl.status, cl.timezone, cl.target_margin,
+                COALESCE((SELECT json_agg(json_build_object('id', a.id, 'slug', a.slug, 'persona', a.config->>'persona_name') ORDER BY a.slug)
+                            FROM agents a WHERE a.client_id = cl.id AND a.status <> 'archived'), '[]') AS agents,
+                (SELECT max(c.last_message_at) FROM conversations c WHERE c.client_id = cl.id) AS last_activity,
+                (SELECT count(*) FROM approvals ap WHERE ap.client_id = cl.id AND ap.status = 'pending') AS pending,
+                (SELECT count(*) FROM feedback f WHERE f.client_id = cl.id AND f.kind = 'flag' AND f.status = 'open') AS flags,
+                (SELECT count(*) FROM audit_log al WHERE al.client_id = cl.id AND al.action = 'escalate_to_owner' AND al.created_at > now() - interval '48 hours') AS escalations,
+                (SELECT count(*) FROM audit_log al WHERE al.client_id = cl.id AND al.action IN ('escalation_undelivered', 'inbound_held') AND al.created_at > now() - interval '3 days') AS problems,
+                (SELECT count(*) FROM onboarding_sessions s WHERE s.client_id = cl.id AND s.status = 'active') AS onboarding
+           FROM clients cl WHERE ${SCOPE_SQL('cl.id', 1)} AND cl.status <> 'archived'
+          ORDER BY cl.slug`,
+        [scope.clientIds],
+      );
+      return rows.map((r) => ({
+        id: r.id, slug: r.slug, name: r.name, status: r.status, timezone: r.timezone, targetMargin: Number(r.target_margin ?? 0.8), agents: r.agents,
+        lastActivity: r.last_activity, pending: n(r.pending), flags: n(r.flags), escalations: n(r.escalations), problems: n(r.problems), onboarding: n(r.onboarding),
+      }));
+    },
+
+    async clientBySlug(scope: Scope, slug: string): Promise<ClientSummary | null> {
+      return (await this.clientList(scope)).find((c) => c.slug === slug) ?? null;
+    },
+
+    async agentCards(clientId: string): Promise<AgentCard[]> {
+      const { rows } = await pool.query(
+        `SELECT a.id, a.slug, a.template, a.status, a.config->>'persona_name' AS persona,
+                EXISTS (SELECT 1 FROM agent_assets x WHERE x.agent_id = a.id AND x.kind = 'avatar') AS has_photo,
+                COALESCE((SELECT json_agg(json_build_object('type', ch.type, 'address', ch.address) ORDER BY ch.type) FROM channels ch WHERE ch.agent_id = a.id), '[]') AS channels,
+                (SELECT count(DISTINCT m.conversation_id) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                  WHERE c.agent_id = a.id AND m.created_at > now() - interval '30 days') AS conv30
+           FROM agents a WHERE a.client_id = $1 AND a.status <> 'archived' ORDER BY a.slug`,
+        [clientId],
+      );
+      return rows.map((r) => ({ id: r.id, slug: r.slug, template: r.template, status: r.status, persona: r.persona, hasPhoto: r.has_photo, channels: r.channels, conversations30d: n(r.conv30) }));
+    },
+
+    async people(clientId: string): Promise<PersonRow[]> {
+      const { rows } = await pool.query(
+        `SELECT p.name, p.phone, p.email, array_agg(cp.role ORDER BY cp.role) AS roles FROM client_people cp JOIN people p ON p.id = cp.person_id
+          WHERE cp.client_id = $1 GROUP BY p.id, p.name, p.phone, p.email
+          ORDER BY bool_or(cp.role IN ('owner', 'approver', 'staff')) DESC, p.name NULLS LAST`,
+        [clientId],
+      );
+      return rows.map((r) => ({ name: r.name, phone: r.phone, email: r.email, roles: r.roles }));
+    },
+
+    async agentDetail(clientId: string, agentSlug: string): Promise<AgentDetail | null> {
+      const card = (await this.agentCards(clientId)).find((a) => a.slug === agentSlug);
+      if (!card) return null;
+      const [agent, versions, updates, weeks, stats] = await Promise.all([
+        pool.query(`SELECT config, knowledge FROM agents WHERE id = $1 AND client_id = $2`, [card.id, clientId]),
+        pool.query(`SELECT version, changed_by, note, created_at, knowledge FROM agent_versions WHERE agent_id = $1 AND client_id = $2 ORDER BY version DESC LIMIT 30`, [card.id, clientId]),
+        pool.query(`SELECT kind, payload, status, proposed_by, created_at FROM agent_updates WHERE agent_id = $1 AND client_id = $2 ORDER BY created_at DESC LIMIT 30`, [card.id, clientId]),
+        pool.query(
+          `SELECT to_char(date_trunc('week', coalesce(decided_at, created_at)), 'YYYY-MM-DD') AS week, count(*) AS n FROM agent_updates
+            WHERE agent_id = $1 AND client_id = $2 AND status = 'applied' AND coalesce(decided_at, created_at) > now() - interval '8 weeks' GROUP BY 1 ORDER BY 1`,
+          [card.id, clientId],
+        ),
+        pool.query(
+          `SELECT (SELECT count(DISTINCT m.conversation_id) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = $1 AND m.created_at > now() - interval '30 days') AS conversations,
+                  (SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = $1 AND m.direction = 'in' AND m.created_at > now() - interval '30 days') AS inbound,
+                  (SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = $1 AND m.direction = 'out' AND m.created_at > now() - interval '30 days') AS outbound,
+                  (SELECT count(*) FROM audit_log WHERE agent_id = $1 AND action = 'escalate_to_owner' AND created_at > now() - interval '30 days') AS escalations,
+                  (SELECT count(*) FROM approvals WHERE agent_id = $1 AND created_at > now() - interval '30 days') AS approvals,
+                  (SELECT count(*) FROM feedback WHERE agent_id = $1 AND kind = 'flag' AND created_at > now() - interval '30 days') AS flags`,
+          [card.id],
+        ),
+      ]);
+      const a = agent.rows[0];
+      if (!a) return null;
+      const st = stats.rows[0] ?? {};
+      return {
+        ...card, clientId, config: a.config ?? {}, knowledge: a.knowledge ?? '', version: n(versions.rows[0]?.version),
+        versions: versions.rows.map((v) => ({ version: n(v.version), changedBy: v.changed_by, note: v.note, at: v.created_at, knowledge: v.knowledge ?? '' })),
+        updates: updates.rows.map((u) => ({ kind: u.kind, payload: u.payload, status: u.status, proposedBy: u.proposed_by, at: u.created_at })),
+        learnedByWeek: weeks.rows.map((w) => ({ week: w.week, n: n(w.n) })),
+        stats: { conversations: n(st.conversations), inbound: n(st.inbound), outbound: n(st.outbound), escalations: n(st.escalations), approvals: n(st.approvals), flags: n(st.flags) },
+      };
+    },
+
+    /** Platform activity over the last 7 days. */
+    async kpis(scope: Scope): Promise<Kpis> {
+      const { rows } = await pool.query(
+        `SELECT (SELECT count(*) FROM clients WHERE status = 'active' AND ${SCOPE_SQL('id', 1)}) AS clients,
+                (SELECT count(*) FROM agents WHERE status IN ('active', 'onboarding') AND ${SCOPE_SQL('client_id', 1)}) AS agents,
+                (SELECT count(DISTINCT conversation_id) FROM messages WHERE created_at > now() - interval '7 days' AND ${SCOPE_SQL('client_id', 1)}) AS conversations,
+                (SELECT count(*) FROM messages WHERE created_at > now() - interval '7 days' AND ${SCOPE_SQL('client_id', 1)}) AS messages,
+                (SELECT count(*) FROM audit_log WHERE action = 'escalate_to_owner' AND created_at > now() - interval '7 days' AND ${SCOPE_SQL('client_id', 1)}) AS escalations`,
+        [scope.clientIds],
+      );
+      const r = rows[0];
+      return { clients: n(r.clients), agents: n(r.agents), conversations: n(r.conversations), messages: n(r.messages), escalations: n(r.escalations) };
     },
 
     /** The message (if in scope), for feedback. */

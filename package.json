@@ -22,7 +22,8 @@
     "onboard": "tsx --env-file-if-exists=.env scripts/onboard.ts",
     "feedback": "tsx --env-file-if-exists=.env scripts/feedback.ts",
     "console": "tsx --env-file-if-exists=.env scripts/console-users.ts",
-    "demo:aats": "tsx --env-file-if-exists=.env scripts/demo-aats.ts"
+    "demo:aats": "tsx --env-file-if-exists=.env scripts/demo-aats.ts",
+    "costs": "tsx --env-file-if-exists=.env scripts/costs.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

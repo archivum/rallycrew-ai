@@ -3,7 +3,7 @@
 // Every value from the database is escaped with esc().
 import { esc } from '../channels/persona.js';
 import { describeUpdate } from '../learning/updates.js';
-import type { InboxRow, Timeline, TimelineEvent, TimelineMessage, TimelineUpdate, TodayData } from './repo.js';
+import type { InboxRow, Timeline, TimelineEvent, TimelineMessage, TimelineUpdate } from './repo.js';
 
 // ---------- icons (24px stroke icons, inline so there is nothing to load) ----------
 const PATHS: Record<string, string> = {
@@ -132,6 +132,23 @@ a.item:hover{background:var(--bg)}.item .t{font-weight:500}.item .s{color:var(--
 .auth{min-height:100vh;display:grid;place-items:center;padding:20px}.auth .box{width:min(380px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px;box-shadow:var(--sh)}
 .auth .brand{color:var(--ink);padding:0 0 18px}.auth h1{font-size:28px;margin:0 0 6px}.auth p{color:var(--mute);margin:0 0 16px}
 .auth input{margin-bottom:10px;padding:10px 12px}
+.crumb{display:inline-flex;align-items:center;gap:2px;color:var(--mute);font-size:12.5px;font-weight:500;margin-bottom:4px}.crumb .ic{width:14px;height:14px}
+.ctabs{display:flex;gap:2px;margin:0 0 12px;overflow-x:auto;scrollbar-width:none}.ctabs a{padding:5px 11px;border-radius:999px;color:var(--ink2);font-size:13px;font-weight:500;white-space:nowrap}.ctabs a.on{background:var(--ink);color:#fff}
+.sub-h{color:var(--mute);margin:-14px 0 20px;font-size:13.5px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.money{font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .h{color:var(--mute);font-size:12px;margin-top:4px}
+.search{display:flex;gap:8px;margin-bottom:14px}.search input{flex:1;font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:#fff}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}.tbl th{text-align:left;font-weight:500;color:var(--mute);font-size:12px;padding:8px 16px;border-bottom:1px solid var(--line2)}
+.tbl td{padding:10px 16px;border-bottom:1px solid var(--line2)}.tbl tr:last-child td{border-bottom:0}.tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+.hist{display:flex;align-items:flex-end;gap:10px;height:120px;padding:16px}.hist div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px;font-size:11.5px;color:var(--mute)}
+.hist i{display:block;width:100%;max-width:44px;background:var(--accent);border-radius:6px 6px 2px 2px;min-height:2px}
+.agent-hero{display:flex;align-items:center;gap:16px;margin:4px 0 20px}.agent-hero h1{margin:0}.av.lg{width:64px;height:64px;font-size:22px}
+.facts{margin:0;padding:4px 16px 12px 34px;color:var(--ink2);font-size:13.5px}.facts li{margin:3px 0}
+details.sec{border-bottom:1px solid var(--line2)}details.sec:last-child{border-bottom:0}details.sec>summary{display:flex;align-items:center;gap:10px;padding:11px 16px;cursor:pointer;list-style:none;font-weight:500}
+details.sec>summary::-webkit-details-marker{display:none}details.sec>summary .n{margin-left:auto;color:var(--mute);font-weight:400;font-size:12.5px}
+.prose{padding:12px 16px;color:var(--ink2);font-size:13.5px}.prose p{margin:0 0 8px}.prose b{color:var(--ink);font-weight:600}
+.note{color:var(--mute);font-size:12px;padding:0 16px 12px}
 .tabbar{display:none}
 @media (max-width:860px){
   .side{display:none}.list{width:100%;border-right:0}
@@ -156,49 +173,56 @@ export function fmtTime(d: Date, tz: string, now = new Date()): string {
   const sameDay = d.toLocaleDateString('en-CA', { timeZone: tz }) === now.toLocaleDateString('en-CA', { timeZone: tz });
   return d.toLocaleString('en-US', { timeZone: tz, ...(sameDay ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
 }
-const clock = (d: Date, tz: string) => d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+export const clock = (d: Date, tz: string) => d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
 function dayLabel(d: Date, tz: string, now = new Date()): string {
   const key = (x: Date) => x.toLocaleDateString('en-CA', { timeZone: tz });
   if (key(d) === key(now)) return 'Today';
   if (key(d) === key(new Date(now.getTime() - 86_400_000))) return 'Yesterday';
   return d.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
 }
-const prettyPhone = (p: string) => { const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(p); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p; };
-const displayAddr = (a: string) => (a.startsWith('+') ? prettyPhone(a) : a);
-const channelName = (c: string) => ({ sms: 'Text', email: 'Email', whatsapp: 'WhatsApp' } as Record<string, string>)[c] ?? c;
-const channelIcon = (c: string) => (c === 'email' ? 'mail' : 'chat');
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const prettyPhone = (p: string) => { const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(p); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p; };
+export const displayAddr = (a: string) => (a.startsWith('+') ? prettyPhone(a) : a);
+export const channelName = (c: string) => ({ sms: 'Text', email: 'Email', whatsapp: 'WhatsApp' } as Record<string, string>)[c] ?? c;
+export const channelIcon = (c: string) => (c === 'email' ? 'mail' : 'chat');
+export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** Polls the page and reloads when it changed, unless someone is writing feedback. */
-const POLL = (ms: number) => `<script>
+export const POLL = (ms: number) => `<script>
 setInterval(async()=>{if(document.hidden||document.querySelector('details[open] textarea,textarea:focus'))return;
 try{const t=await (await fetch(location.href,{credentials:'same-origin'})).text();const m=t.match(/<meta name="v" content="([^"]*)"/);
 if(m&&m[1]!==document.querySelector('meta[name=v]').content)location.reload()}catch(e){}},${ms});</script>`;
 
 // ---------- shell ----------
-type Nav = 'inbox' | 'overview';
-/** Who is looking: an operator (Rally Crew, every client) or a client user, shown their own company's name. */
-export interface Viewer { email: string; operator: boolean; org?: string }
-interface ShellOpts { nav: Nav; user: Viewer; version: string; attention?: number; detail?: boolean; poll?: number; script?: string }
+export type Nav = 'overview' | 'clients';
+/**
+ * Who is looking: an operator (Rally Crew, every client) or a client user, shown their own company's
+ * name. `home` is a client user's own client page.
+ */
+export interface Viewer { email: string; operator: boolean; org?: string; home?: string }
+export interface ShellOpts { nav: Nav; user: Viewer; version: string; attention?: number; detail?: boolean; poll?: number; script?: string }
 
-function head(title: string, extra = ''): string {
+export function head(title: string, extra = ''): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${esc(title)} · Rally Crew</title><meta name="robots" content="noindex"><meta name="theme-color" content="#fbfcfd">
 <link rel="manifest" href="/console/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/console/icon-rc2-180.png"><link rel="icon" type="image/png" href="/console/icon-rc2-180.png"><meta name="apple-mobile-web-app-capable" content="yes">
 ${extra}<style>${CSS}</style></head>`;
 }
 
-const BRAND = `<div class="brand"><span class="logo">RC</span><div>Rally Crew<small>Agent console</small></div></div>`;
+export const BRAND = `<div class="brand"><span class="logo">RC</span><div>Rally Crew<small>Agent console</small></div></div>`;
 const brandFor = (v: Viewer) => (v.operator || !v.org ? BRAND : `<div class="brand"><span class="logo">RC</span><div>${esc(v.org)}<small>with Rally Crew</small></div></div>`);
 
-function shell(title: string, content: string, o: ShellOpts): string {
-  const navItem = (k: Nav, href: string, icon: string, label: string, count?: number) =>
-    `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}${count ? `<span class="count">${count}</span>` : ''}</a>`;
+export function shell(title: string, content: string, o: ShellOpts): string {
+  // Operators move between the platform overview and the clients; a client user only has their own client.
+  const items: [Nav, string, string, string, number?][] = o.user.operator
+    ? [['overview', '/console', 'grid', 'Overview', o.attention], ['clients', '/console/clients', 'list', 'Clients']]
+    : [['clients', o.user.home ?? '/console', 'chat', 'Conversations']];
+  const nav = items.map(([k, href, icon, label, count]) => `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}${count ? `<span class="count">${count}</span>` : ''}</a>`).join('');
+  const tabs = items.map(([k, href, icon, label]) => `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}</a>`).join('');
   return `${head(title, `<meta name="v" content="${esc(o.version)}">`)}<body><div class="shell ${o.detail ? 'has-detail' : 'no-detail'}">
-<aside class="side">${brandFor(o.user)}<nav class="nav">${navItem('overview', '/console/today', 'grid', 'Overview', o.attention)}${navItem('inbox', '/console', 'inbox', 'Conversations')}</nav>
+<aside class="side">${brandFor(o.user)}<nav class="nav">${nav}</nav>
 <div class="foot">${esc(o.user.email)}<form method="post" action="/console/logout"><button>${ic('out')}Sign out</button></form></div></aside>
 <div class="main">${content}</div>
-<nav class="tabbar"><a href="/console/today" class="${o.nav === 'overview' ? 'on' : ''}">${ic('grid')}Overview</a><a href="/console" class="${o.nav === 'inbox' ? 'on' : ''}">${ic('inbox')}Conversations</a></nav>
+<nav class="tabbar">${tabs}</nav>
 </div>${o.poll ? POLL(o.poll) : ''}${o.script ?? ''}</body></html>`;
 }
 
@@ -220,20 +244,33 @@ export function confirmPage(token: string): string {
 <form method="post" action="/console/auth"><input type="hidden" name="t" value="${esc(token)}"><button class="btn primary full">Continue</button></form></div></div></body></html>`;
 }
 
-// ---------- conversation list ----------
-export interface ListOpts { attention: boolean; client?: string; clients: string[]; now?: Date; tz?: string; activeKey?: string }
-const needsAttention = (r: InboxRow) => r.pending > 0 || r.flags > 0 || r.escalations > 0 || r.held > 0;
+// ---------- one client's conversations ----------
+export type ClientTab = 'conversations' | 'agents' | 'costs' | 'people';
+export interface ClientRef { slug: string; name: string }
+
+/** Back to the clients list (operators), the client's name, and its tabs. */
+export function clientHead(c: ClientRef, tab: ClientTab, v: Viewer, h: 'h1' | 'h2' = 'h1'): string {
+  const base = `/console/clients/${encodeURIComponent(c.slug)}`;
+  const tabs: [ClientTab, string, string][] = [['conversations', base, 'Conversations'], ['agents', `${base}/agents`, 'Agents'], ['people', `${base}/people`, 'People']];
+  if (v.operator) tabs.splice(2, 0, ['costs', `${base}/costs`, 'Costs']);
+  return `${v.operator ? `<a class="crumb" href="/console/clients">${ic('back')}Clients</a>` : ''}<${h} class="serif" style="font-size:28px;line-height:1.1;margin:0 0 10px">${esc(c.name)}</${h}>
+<nav class="ctabs">${tabs.map(([k, href, label]) => `<a href="${href}" class="${k === tab ? 'on' : ''}">${label}</a>`).join('')}</nav>`;
+}
+
+export interface ListOpts { client: ClientRef; attention: boolean; agent?: string; agents: { slug: string; persona: string | null }[]; now?: Date; tz?: string; activeKey?: string; user: Viewer }
+export const needsAttention = (r: InboxRow) => r.pending > 0 || r.flags > 0 || r.escalations > 0 || r.held > 0;
 
 function listHtml(rows: InboxRow[], o: ListOpts): string {
   const tz = o.tz ?? 'America/Toronto';
-  const shown = rows.filter((r) => (!o.attention || needsAttention(r)) && (!o.client || r.clientSlug === o.client));
-  const q = (attention: boolean, client?: string) => {
-    const p = new URLSearchParams({ ...(attention ? { attention: '1' } : {}), ...(client ? { client } : {}) }).toString();
-    return `/console${p ? `?${p}` : ''}`;
+  const shown = rows.filter((r) => (!o.attention || needsAttention(r)) && (!o.agent || r.agentSlug === o.agent));
+  const q = (attention: boolean, agent?: string) => {
+    const p = new URLSearchParams({ ...(attention ? { attention: '1' } : {}), ...(agent ? { agent } : {}) }).toString();
+    return `/console/clients/${encodeURIComponent(o.client.slug)}${p ? `?${p}` : ''}`;
   };
   const flagged = rows.filter(needsAttention).length;
-  const chips = o.clients.length > 1
-    ? `<div class="chips">${o.clients.map((c) => `<a href="${q(o.attention, o.client === c ? undefined : c)}" class="${o.client === c ? 'on' : ''}">${esc(c)}</a>`).join('')}</div>` : '';
+  // A client has a handful of agents at most, so these chips stay short.
+  const chips = o.agents.length > 1
+    ? `<div class="chips">${o.agents.map((a) => `<a href="${q(o.attention, o.agent === a.slug ? undefined : a.slug)}" class="${o.agent === a.slug ? 'on' : ''}">${esc(a.persona ?? a.slug)}</a>`).join('')}</div>` : '';
   const items = shown.map((r) => {
     const who = r.personName ?? displayAddr(r.counterpart);
     const pills = [
@@ -248,19 +285,20 @@ function listHtml(rows: InboxRow[], o: ListOpts): string {
     const last = r.lastBody ? `${r.lastDirection === 'out' ? `${esc(r.persona ?? 'Agent')}: ` : ''}${esc(text)}` : '';
     return `<a class="row${o.activeKey === r.firstConversationId ? ' on' : ''}" href="/console/c/${esc(r.firstConversationId)}">${avatar(who)}<div class="body">
 <div class="top"><span class="name">${esc(who)}</span><span class="time">${esc(fmtTime(r.lastAt, tz, o.now))}</span></div>
-<div class="sub">${r.channels.map((c) => ic(channelIcon(c))).join('')}<span>${esc(r.roles ?? 'Unknown contact')}</span>${o.clients.length > 1 ? `<span>· ${esc(r.clientSlug)}</span>` : ''}</div>
+<div class="sub">${r.channels.map((c) => ic(channelIcon(c))).join('')}<span>${esc(r.roles ?? 'Unknown contact')}</span>${o.agents.length > 1 ? `<span>· ${esc(r.persona ?? r.agentSlug)}</span>` : ''}</div>
 <div class="snip">${last}</div>${pills ? `<div class="flags">${pills}</div>` : ''}</div></a>`;
   }).join('');
-  return `<section class="list"><div class="lhead"><h1>Conversations</h1>
-<div class="seg"><a href="${q(false, o.client)}" class="${o.attention ? '' : 'on'}">All</a><a href="${q(true, o.client)}" class="${o.attention ? 'on' : ''}">Needs attention${flagged ? ` (${flagged})` : ''}</a></div>${chips}</div>
+  return `<section class="list"><div class="lhead">${clientHead(o.client, 'conversations', o.user)}
+<div class="seg"><a href="${q(false, o.agent)}" class="${o.attention ? '' : 'on'}">All</a><a href="${q(true, o.agent)}" class="${o.attention ? 'on' : ''}">Needs attention${flagged ? ` (${flagged})` : ''}</a></div>${chips}</div>
 <div class="rows">${items || `<div class="none">${o.attention ? 'Nothing needs your attention.' : 'No conversations yet.'}</div>`}</div></section>`;
 }
 
 const listVersion = (rows: InboxRow[]) => rows.slice(0, 30).map((r) => `${r.firstConversationId}:${r.lastAt.getTime()}:${r.pending}${r.flags}${r.escalations}${r.held}${r.learned}`).join('|');
 
-export function inboxPage(rows: InboxRow[], o: ListOpts & { user: Viewer }): string {
+/** A client's conversations: the list, and on wide screens an empty pane beside it. */
+export function clientConversationsPage(rows: InboxRow[], o: ListOpts & { attentionCount?: number }): string {
   const empty = `<section class="detail"><div class="empty">${ic('chat')}<div>Select a conversation</div></div></section>`;
-  return shell('Conversations', listHtml(rows, o) + empty, { nav: 'inbox', user: o.user, version: listVersion(rows), attention: rows.filter(needsAttention).length, poll: 30000 });
+  return shell(o.client.name, listHtml(rows, o) + empty, { nav: 'clients', user: o.user, version: listVersion(rows), attention: o.attentionCount, poll: 30000 });
 }
 
 // ---------- conversation ----------
@@ -400,67 +438,36 @@ export function defaultTab(t: Timeline): Tab {
   return last?.channel === 'email' ? 'email' : 'texts';
 }
 
-export function conversationPage(t: Timeline, o: ListOpts & { user: Viewer; rows: InboxRow[]; conversationId: string; tab?: Tab }): string {
+export function conversationPage(t: Timeline, o: ListOpts & { rows: InboxRow[]; conversationId: string; tab?: Tab; attentionCount?: number }): string {
   const tab = o.tab ?? defaultTab(t);
   const msgs = t.items.filter((i): i is TimelineMessage => i.kind === 'message');
   const nTexts = msgs.filter((m) => m.channel !== 'email').length;
   const nEmail = msgs.length - nTexts;
   const nAct = t.items.length - msgs.length;
   const name = themName(t);
+  const clientUrl = `/console/clients/${encodeURIComponent(t.clientSlug)}`;
   const tabLink = (k: Tab, icon: string, label: string, n: number) =>
     `<a href="/console/c/${esc(o.conversationId)}?tab=${k}" class="${tab === k ? 'on' : ''}">${ic(icon)}${label}<span class="n">${n}</span></a>`;
   const contact = [
     t.phone ? `<span>${ic('phone')}${esc(prettyPhone(t.phone))}</span>` : '',
     ...t.emails.map((e) => `<span>${ic('mail')}${esc(e)}</span>`),
     ...(!t.phone && !t.emails.length ? t.counterparts.map((c) => `<span>${ic(c.includes('@') ? 'mail' : 'phone')}${esc(displayAddr(c))}</span>`) : []),
-    `<span>with ${esc(t.persona ?? 'agent')}${o.user.operator ? ` · ${esc(`${t.clientSlug}.${t.agentSlug}`)}` : ''}</span>`,
+    `<span>with <a href="${clientUrl}/agents/${encodeURIComponent(t.agentSlug)}">${esc(t.persona ?? 'agent')}</a></span>`,
   ].join('');
   const roles = (t.roles ?? '').split(', ').filter(Boolean).map((r) => `<span class="pill blue" style="vertical-align:2px">${esc(r)}</span>`).join(' ');
   const pane = tab === 'email' ? emailPane(t, o.now) : tab === 'activity' ? activityPane(t, o.now) : textsPane(t, o.now);
-  const detail = `<section class="detail"><header class="dhead"><div class="who"><a class="back" href="/console" aria-label="Back">${ic('back')}</a>${avatar(name)}
+  const detail = `<section class="detail"><header class="dhead"><div class="who"><a class="back" href="${clientUrl}" aria-label="Back to ${esc(o.client.name)}">${ic('back')}</a>${avatar(name)}
 <div><h2>${esc(name)} ${roles}</h2><div class="contact">${contact}</div></div></div>
 <nav class="tabs">${tabLink('texts', 'chat', 'Texts', nTexts)}${tabLink('email', 'mail', 'Email', nEmail)}${tabLink('activity', 'activity', 'Activity', nAct)}</nav></header>
 <div class="pane ${tab}">${pane}</div></section>`;
   const version = `${t.items.length}:${t.items.at(-1)?.at.getTime() ?? 0}:${msgs.reduce((n, m) => n + m.feedback.length, 0)}`;
   const scroll = tab === 'texts' ? `<script>(()=>{const p=document.querySelector('.pane.texts');if(p)p.scrollTop=p.scrollHeight;if(innerWidth<=860)scrollTo(0,document.body.scrollHeight)})()</script>` : '';
   return shell(name, listHtml(o.rows, { ...o, activeKey: o.conversationId }) + detail, {
-    nav: 'inbox', user: o.user, version, attention: o.rows.filter(needsAttention).length, detail: true, poll: 15000, script: scroll,
+    nav: 'clients', user: o.user, version, attention: o.attentionCount, detail: true, poll: 15000, script: scroll,
   });
 }
 
-// ---------- overview ----------
-export function todayPage(all: TodayData, o: { user: Viewer; tz?: string; now?: Date; client?: string }): string {
-  const tz = o.tz ?? 'America/Toronto';
-  const op = o.user.operator;
-  // Operators can narrow the overview to one client; client users only ever have their own.
-  const clients = op ? [...new Set([...all.approvals, ...all.sessions, ...all.flags, ...all.problems].map((x) => x.clientSlug))].sort() : [];
-  const pick = <T extends { clientSlug: string }>(xs: T[]) => (o.client ? xs.filter((x) => x.clientSlug === o.client) : xs);
-  const d: TodayData = { approvals: pick(all.approvals), sessions: pick(all.sessions), flags: pick(all.flags), problems: pick(all.problems) };
-  const who = (slug: string) => (op ? `${esc(slug)} · ` : '');
-  const link = (id: string | null, inner: string) => (id ? `<a class="item" href="/console/c/${esc(id)}">${inner}</a>` : `<div class="item">${inner}</div>`);
-  const card = (title: string, icon: string, rows: string[], empty: string) =>
-    `<section class="card"><h2>${ic(icon)}${esc(title)}${rows.length ? `<span class="pill" style="margin-left:auto">${rows.length}</span>` : ''}</h2>${rows.length ? rows.join('') : `<div class="none">${esc(empty)}</div>`}</section>`;
-  const kpi = (label: string, icon: string, v: number) => `<div class="kpi"><div class="l">${ic(icon)}${esc(label)}</div><div class="v">${v}</div></div>`;
-  const active = d.sessions.filter((s) => s.status === 'active');
-  const chips = clients.length > 1
-    ? `<div class="chips" style="margin:-6px 0 18px">${clients.map((c) => `<a href="/console/today${o.client === c ? '' : `?client=${encodeURIComponent(c)}`}" class="${o.client === c ? 'on' : ''}">${esc(c)}</a>`).join('')}</div>` : '';
-  const approvals = card('Awaiting approval', 'clock', d.approvals.map((a) => link(a.conversationId, `<span class="pill warn">${esc(a.code)}</span><div><div class="t">${esc(a.summary)}</div><div class="s">${who(a.clientSlug)}asked ${esc(fmtTime(a.createdAt, tz, o.now))}</div></div><div class="r">expires<br>${esc(fmtTime(a.expiresAt, tz, o.now))}</div>`)), 'Nothing is waiting for a decision.');
-  const onboarding = card('Onboarding', 'list', d.sessions.map((s) => `<div class="item">${avatar(s.address, { small: true })}<div><div class="t">${esc(s.address)}</div><div class="s">${esc(s.clientSlug)} · started ${esc(fmtTime(s.startedAt, tz, o.now))} · ${s.staged} noted for review</div><div class="bar"><i style="width:${s.total ? Math.round((s.covered / s.total) * 100) : 0}%"></i></div></div><div class="r"><span class="pill ${s.status === 'active' ? 'blue' : 'ok'}">${esc(s.status)}</span><br>${s.covered}/${s.total} answered</div></div>`), 'No onboarding in the last week.');
-  const flags = card('Open flags', 'flag', d.flags.map((f) => link(f.conversationId, `<div><div class="t">${esc(f.note)}</div><div class="s">${f.messageBody ? `on “${esc(f.messageBody.slice(0, 120))}” · ` : ''}${esc(f.author)}</div></div><div class="r">${esc(fmtTime(f.createdAt, tz, o.now))}</div>`)), 'No open flags.');
-  const problems = card('Problems (last 3 days)', 'alert', d.problems.map((p) => link(p.conversationId, `<div><div class="t">${esc(eventText(p.action, p.detail, tz))}</div><div class="s">${esc(p.clientSlug)}</div></div><div class="r">${esc(fmtTime(p.createdAt, tz, o.now))}</div>`)), 'No problems.');
-  // Onboarding progress and delivery problems are Rally Crew's to deal with, so client users don't see them.
-  const content = op
-    ? `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>${chips}
-<div class="kpis">${kpi('Awaiting approval', 'clock', d.approvals.length)}${kpi('Open flags', 'flag', d.flags.length)}${kpi('Onboarding now', 'list', active.length)}${kpi('Problems (3 days)', 'alert', d.problems.length)}</div>
-${approvals}${onboarding}${flags}${problems}</div></div>`
-    : `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>
-<div class="kpis">${kpi('Awaiting approval', 'clock', d.approvals.length)}${kpi('Open flags', 'flag', d.flags.length)}</div>
-${approvals}${flags}</div></div>`;
-  const attention = d.approvals.length + d.flags.length + (op ? d.problems.length : 0);
-  return shell('Overview', content, { nav: 'overview', user: o.user, version: `${o.client ?? ''}:${d.approvals.length}:${d.flags.length}:${d.problems.length}:${d.sessions.map((s) => s.covered).join(',')}`, attention, poll: 30000 });
-}
-
 export const MANIFEST = JSON.stringify({
-  name: 'Rally Crew console', short_name: 'Rally Crew', start_url: '/console/today', scope: '/console', display: 'standalone',
+  name: 'Rally Crew console', short_name: 'Rally Crew', start_url: '/console', scope: '/console', display: 'standalone',
   background_color: '#fbfcfd', theme_color: '#fbfcfd', icons: [{ src: '/console/icon-rc2-180.png', sizes: '180x180', type: 'image/png' }, { src: '/console/icon-rc2-512.png', sizes: '512x512', type: 'image/png' }],
 });

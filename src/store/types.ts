@@ -58,6 +58,20 @@ export interface AuditEntry {
   conversationId?: string | null;
 }
 
+/** One Claude call and what it cost (see src/costs/prices.ts). */
+export interface UsageEvent {
+  clientId: string;
+  agentId: string | null;
+  conversationId?: string | null;
+  purpose: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+  costUsd: number;
+}
+
 export interface AgentRecord {
   clientName: string;
   timezone: string;
@@ -240,6 +254,7 @@ export interface Store {
   findAgentChannel(clientId: string, agentId: string, type: ChannelType): Promise<ChannelRecord | null>;
   recordOutbound(msg: OutboundRecord): Promise<void>;
   audit(entry: AuditEntry): Promise<void>;
+  recordUsage(e: UsageEvent): Promise<void>;
 
   // Learning and onboarding
   activeSession(clientId: string, agentId: string, address: string): Promise<OnboardingSession | null>;

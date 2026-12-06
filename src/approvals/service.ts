@@ -182,6 +182,7 @@ export async function handleApprovalReply(deps: ApprovalDeps, job: InboundJob, l
       deps.createMessage, deps.model,
       { business: info.clientName, persona: info.persona, requesterName },
       target, parsed.instruction,
+      { clientId: channel.clientId, agentId: channel.agentId, conversationId: target.conversationId, purpose: 'revise_approval' },
     ).catch((err) => { log.error({ client_id: channel.clientId, err }, 'approval revision failed'); return null; });
     if (!revision) {
       await answer(`Sorry, I couldn't make that change. The request is still waiting: reply YES or NO, or EDIT with different wording.`);

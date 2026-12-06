@@ -65,11 +65,22 @@ Customer-facing email addresses use the agent's persona name instead (`kira@agen
 A phone-friendly web view of every conversation, served by the same Fastify server (`src/console/`).
 - Sign-in by single-use emailed link (15 min), then a signed httpOnly cookie (30 days). Only `CONSOLE_ADMINS` emails and `console_users` rows get a link. Opening the link shows a button; only the POST signs in, so mail scanners can't use it up.
 - Every console query is scoped: operators see all clients, a `client` user only their own.
-- Client users see their company's name (`clients.display_name`, else `legal_name`) and no Rally Crew internals: no agent slugs, onboarding progress or delivery problems. Operators can filter by client. Manage access with `npm run console`.
-- Pages: Inbox (badges for escalated, pending, flagged, held, learned, CC), Conversation (messages plus audit events inline, via `audit_log.conversation_id`), Today.
+- Client users see their company's name (`clients.display_name`, else `legal_name`) and no Rally Crew internals: no agent slugs, costs, onboarding progress or delivery problems. They land on their own client page. Manage access with `npm run console`.
+- Structure is platform → client → agent. Conversations are never merged across clients, and there are no client filter chips (they don't scale): clients are found by search and sort.
+  - Overview (`/console`): needs attention grouped by client, 7-day KPIs, money (fees, spend this month, projection, margin), top clients.
+  - Clients (`/console/clients`): search, sort (activity, attention, cost, margin, name), 25 per page.
+  - Client (`/console/clients/:slug`): Conversations (badges for escalated, pending, flagged, held, learned, CC), Agents, Costs (operators only), People.
+  - Agent (`/console/clients/:slug/agents/:agent`): profile, skills (from template tools and config), knowledge by section, growth (versions and learned facts), last 30 days.
+  - Conversation (`/console/c/:id`): messages plus audit events inline, via `audit_log.conversation_id`; the list beside it holds that client's conversations only.
 - Feedback on an agent's message: 🚩 Flag (to the `feedback` table, read with `npm run feedback`) or 🧠 Teach (applied to knowledge at once as a new version).
 - Daily digest after 8am Toronto to `DIGEST_TO`, from the sweeper, once a day (`digests_sent`), skipped on quiet days.
 - Sign-in links and the digest go through the system sender, never with the oversight BCC.
+
+## Costs (src/costs/)
+- Every Claude call is recorded in `usage_events` with its cost at the time: call sites pass a `UsageContext` (client, agent, conversation, purpose) as `createMessage`'s second argument. Prices are in `src/costs/prices.ts`; update them there when they change.
+- Texts are estimated from `messages` (segments × rate, demo history excluded) until the sweeper's 6-hourly sync brings in each client's actual Twilio bill from its subaccount (`provider_costs`). A Twilio account shared by several clients is never split by guessing.
+- Fixed platform costs (`platform_costs`) are split evenly between active clients. Fees (`client_fees`) are monthly, CAD by default; costs are converted from USD with `settings.usd_cad`.
+- Suggested fee = a month at the last 30 days' pace ÷ (1 − `clients.target_margin`, default 0.80). It covers platform costs, not Jan's time.
 
 ## Env vars (.env.example)
 ```
@@ -96,3 +107,4 @@ DIGEST_TO=                  # daily digest recipients
 - `npm test`: unit tests (approval parsing, routing)
 - `npm run feedback -- list | resolve <id>`: console feedback
 - `npm run console -- list | add <email> (--client <slug> | --operator) | remove <email>`: console access
+- `npm run costs -- report | fee <slug> <amount> [--usd] [--from YYYY-MM-DD] | margin <slug> <0.8> | fixed list|add|end | fx <rate> | sync`: fees, fixed costs, exchange rate, Twilio sync

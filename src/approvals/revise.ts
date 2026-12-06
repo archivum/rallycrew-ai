@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { CreateMessage } from '../agent/handle-inbound.js';
 import type { ApprovalPayload } from '../store/types.js';
+import type { UsageContext } from '../costs/record.js';
 
 export interface Revision {
   summary: string;
@@ -30,6 +31,7 @@ export async function reviseApproval(
   ctx: { business: string; persona: string; requesterName: string },
   current: { summary: string; payload: ApprovalPayload },
   instruction: string,
+  usage?: UsageContext,
 ): Promise<Revision | null> {
   const response = await createMessage({
     model,
@@ -51,7 +53,7 @@ export async function reviseApproval(
         `Current message if rejected: ${current.payload.on_reject.body}\n\n` +
         `Approver's change: ${instruction}`,
     }],
-  });
+  }, usage);
   if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') return null;
   const block = response.content.find((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use' && b.name === 'revised_approval');
   const input = block?.input as Record<string, unknown> | undefined;

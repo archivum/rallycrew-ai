@@ -10,10 +10,17 @@ import { COOKIE, LINK_TTL_MS, RateLimiter, hashToken, newToken, readCookie, sess
 import type { ConsoleRepo, Scope } from './repo.js';
 import { SERIF_ITALIC, SERIF_REGULAR } from './fonts.js';
 import { ICON_180, ICON_512 } from './icons.js';
-import { MANIFEST, confirmPage, conversationPage, inboxPage, loginPage, todayPage, type Tab, type Viewer } from './views.js';
+import { MANIFEST, clientConversationsPage, confirmPage, conversationPage, loginPage, type Tab, type Viewer } from './views.js';
+import { CLIENT_SORTS, agentPage, clientAgentsPage, clientCostsPage, clientPeoplePage, clientsPage, overviewPage } from './views-org.js';
+import type { CostsRepo } from '../costs/repo.js';
+import { computeCosts } from '../costs/model.js';
+import { loadFinance, monthlyHistory } from '../costs/summary.js';
 
 export interface ConsoleDeps {
-  repo: Pick<ConsoleRepo, 'consoleUser' | 'ensureOperator' | 'createLogin' | 'consumeLogin' | 'inbox' | 'timeline' | 'messageForFeedback' | 'addFeedback' | 'attachment' | 'today'>;
+  repo: Pick<ConsoleRepo, 'consoleUser' | 'ensureOperator' | 'createLogin' | 'consumeLogin' | 'inbox' | 'timeline' | 'messageForFeedback' | 'addFeedback' | 'attachment' | 'today'
+    | 'clientList' | 'clientBySlug' | 'agentCards' | 'people' | 'agentDetail' | 'kpis'>;
+  /** Cost rows, fees and the exchange rate, for the money views. */
+  costs: Pick<CostsRepo, 'rows' | 'fees' | 'usdCad' | 'feeHistory' | 'claudeCalls'>;
   store: Store;
   /** Sends the sign-in email. No oversight BCC: a sign-in link must reach only its owner. */
   sendEmail: SendMessage | null;
@@ -54,13 +61,15 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     const email = verifySession(readCookie(req.headers.cookie, COOKIE), deps.secret, now().getTime());
     const user = email ? await access(email) : null;
     if (!email || !user) return reply.redirect('/console/login');
-    req.consoleUser = { email, scope: user.scope, viewer: { email, operator: user.scope.clientIds === null, org: user.org } };
+    req.consoleUser = { email, scope: user.scope, viewer: { email, operator: user.scope.clientIds === null, org: user.org, home: user.home } };
   });
 
   /** What this email may see (and, for a client user, their company's name), or null when it has no access. */
-  async function access(email: string): Promise<{ scope: Scope; org?: string } | null> {
+  async function access(email: string): Promise<{ scope: Scope; org?: string; home?: string } | null> {
     const row = await deps.repo.consoleUser(email);
-    if (row?.role === 'client' && row.clientId) return { scope: { clientIds: [row.clientId] }, org: row.clientName ?? undefined };
+    if (row?.role === 'client' && row.clientId) {
+      return { scope: { clientIds: [row.clientId] }, org: row.clientName ?? undefined, home: row.clientSlug ? `/console/clients/${encodeURIComponent(row.clientSlug)}` : undefined };
+    }
     if (row?.role === 'operator' || admins.has(email)) return { scope: { clientIds: null } };
     return null;
   }
@@ -119,7 +128,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     if (!email || !(await access(email))) return html(reply, loginPage({ error: 'That link has expired or was already used. Ask for a new one.' }), 400);
     await deps.store.audit({ clientId: null, agentId: null, action: 'console_login', detail: { email, ip: req.ip } });
     reply.header('set-cookie', sessionCookie(signSession(email, deps.secret, now().getTime()), secure));
-    return reply.redirect('/console/today', 303);
+    return reply.redirect('/console', 303);
   });
 
   app.post('/console/code', async (req: FastifyRequest<{ Body: { email?: string; code?: string } }>, reply) => {
@@ -132,7 +141,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     if (!ok || !(await access(ok))) return retry("That code didn't work. Check it, or ask for a new one.");
     await deps.store.audit({ clientId: null, agentId: null, action: 'console_login', detail: { email: ok, ip: req.ip, via: 'code' } });
     reply.header('set-cookie', sessionCookie(signSession(ok, deps.secret, now().getTime()), secure));
-    return reply.redirect('/console/today', 303);
+    return reply.redirect('/console', 303);
   });
 
   app.post('/console/logout', async (_req, reply) => {
@@ -140,23 +149,94 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     return reply.redirect('/console/login', 303);
   });
 
-  type ListQuery = { attention?: string; client?: string; tab?: string };
-  const listOpts = async (req: FastifyRequest<{ Querystring: ListQuery }>) => {
-    const rows = await deps.repo.inbox(req.consoleUser!.scope);
-    const clients = [...new Set(rows.map((r) => r.clientSlug))].sort();
-    return { rows, attention: req.query.attention === '1', client: req.query.client || undefined, clients, now: now(), user: req.consoleUser!.viewer };
-  };
+  // ---------- pages: platform overview → clients → one client → agent / conversation ----------
+  const NOT_FOUND = (reply: FastifyReply, what: string) => reply.code(404).header('content-type', 'text/plain').send(`${what} not found`);
+  const viewer = (req: FastifyRequest) => req.consoleUser!.viewer;
+  const scopeOf = (req: FastifyRequest) => req.consoleUser!.scope;
+  /** The money picture (CAD) for some clients. */
+  const financeFor = (clients: { id: string; targetMargin: number }[]) => loadFinance(deps.costs, clients, now());
 
-  app.get('/console', async (req: FastifyRequest<{ Querystring: ListQuery }>, reply) => {
-    const o = await listOpts(req);
-    return html(reply, inboxPage(o.rows, o));
+  app.get('/console', async (req: FastifyRequest<{ Querystring: { client?: string } }>, reply) => {
+    const v = viewer(req);
+    if (!v.operator) return reply.redirect(v.home ?? '/console/login');
+    // Old filtered inbox links land on that client's page.
+    if (req.query.client) return reply.redirect(`/console/clients/${encodeURIComponent(req.query.client)}`);
+    const clients = await deps.repo.clientList(scopeOf(req));
+    const [finance, kpis, open] = await Promise.all([financeFor(clients), deps.repo.kpis(scopeOf(req)), deps.repo.today(scopeOf(req))]);
+    return html(reply, overviewPage({ clients, finance, kpis, open }, { user: v, now: now() }));
   });
 
-  app.get('/console/c/:id', async (req: FastifyRequest<{ Params: { id: string }; Querystring: ListQuery }>, reply) => {
-    const t = /^[0-9a-f-]{36}$/i.test(req.params.id) ? await deps.repo.timeline(req.consoleUser!.scope, req.params.id) : null;
-    if (!t) return reply.code(404).header('content-type', 'text/plain').send('Conversation not found');
+  app.get('/console/today', async (_req, reply) => reply.redirect('/console'));
+
+  app.get('/console/clients', async (req: FastifyRequest<{ Querystring: { q?: string; sort?: string; page?: string } }>, reply) => {
+    const v = viewer(req);
+    if (!v.operator) return reply.redirect(v.home ?? '/console/login');
+    const clients = await deps.repo.clientList(scopeOf(req));
+    const sort = CLIENT_SORTS.find((x) => x === req.query.sort) ?? 'activity';
+    const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
+    return html(reply, clientsPage(clients, await financeFor(clients), { user: v, q: String(req.query.q ?? '').slice(0, 100), sort, page, now: now() }));
+  });
+
+  type ClientParams = { Params: { slug: string } };
+  const client = (req: FastifyRequest<ClientParams>) => deps.repo.clientBySlug(scopeOf(req), req.params.slug);
+
+  app.get('/console/clients/:slug', async (req: FastifyRequest<ClientParams & { Querystring: { attention?: string; agent?: string } }>, reply) => {
+    const c = await client(req);
+    if (!c) return NOT_FOUND(reply, 'Client');
+    const rows = await deps.repo.inbox({ clientIds: [c.id] });
+    return html(reply, clientConversationsPage(rows, {
+      client: { slug: c.slug, name: c.name }, agents: c.agents, attention: req.query.attention === '1', agent: req.query.agent || undefined, user: viewer(req), now: now(), tz: c.timezone,
+    }));
+  });
+
+  app.get('/console/clients/:slug/agents', async (req: FastifyRequest<ClientParams>, reply) => {
+    const c = await client(req);
+    if (!c) return NOT_FOUND(reply, 'Client');
+    const v = viewer(req);
+    const [cards, open, finance] = await Promise.all([deps.repo.agentCards(c.id), deps.repo.today({ clientIds: [c.id] }), v.operator ? financeFor([c]) : null]);
+    return html(reply, clientAgentsPage(c, cards, { user: v, costs: finance?.clients.get(c.id)?.mtd.agents, fx: finance?.fx, sessions: open.sessions, now: now() }));
+  });
+
+  app.get('/console/clients/:slug/costs', async (req: FastifyRequest<ClientParams>, reply) => {
+    const c = await client(req);
+    // Costs and margins are Rally Crew's business, never shown to a client user.
+    if (!c || !viewer(req).operator) return NOT_FOUND(reply, 'Client');
+    const [finance, agents, history, fees] = await Promise.all([financeFor([c]), deps.repo.agentCards(c.id), monthlyHistory(deps.costs, c.id, now()), deps.costs.feeHistory(c.slug)]);
+    return html(reply, clientCostsPage(c, { finance: finance.clients.get(c.id)!, fx: finance.fx, agents, history, fees }, { user: viewer(req) }));
+  });
+
+  app.get('/console/clients/:slug/people', async (req: FastifyRequest<ClientParams>, reply) => {
+    const c = await client(req);
+    if (!c) return NOT_FOUND(reply, 'Client');
+    return html(reply, clientPeoplePage(c, await deps.repo.people(c.id), { user: viewer(req) }));
+  });
+
+  app.get('/console/clients/:slug/agents/:agent', async (req: FastifyRequest<{ Params: { slug: string; agent: string } }>, reply) => {
+    const c = await client(req);
+    const a = c ? await deps.repo.agentDetail(c.id, req.params.agent) : null;
+    if (!c || !a) return NOT_FOUND(reply, 'Agent');
+    const v = viewer(req);
+    const since = new Date(now().getTime() - 30 * 86_400_000);
+    const [people, rows, finance, last30, calls] = await Promise.all([
+      deps.repo.people(c.id), deps.repo.inbox({ clientIds: [c.id] }),
+      v.operator ? financeFor([c]) : null,
+      v.operator ? deps.costs.rows(since, now(), [c.id]).then((r) => computeCosts(r).get(c.id)) : null,
+      v.operator ? deps.costs.claudeCalls(a.id, since) : null,
+    ]);
+    return html(reply, agentPage(c, a, {
+      user: v, people, recent: rows.filter((r) => r.agentSlug === a.slug), now: now(),
+      cost30: last30?.agents.get(a.id), costMonth: finance?.clients.get(c.id)?.mtd.agents.get(a.id), fx: finance?.fx, calls: calls ?? undefined,
+    }));
+  });
+
+  app.get('/console/c/:id', async (req: FastifyRequest<{ Params: { id: string }; Querystring: { tab?: string } }>, reply) => {
+    const t = /^[0-9a-f-]{36}$/i.test(req.params.id) ? await deps.repo.timeline(scopeOf(req), req.params.id) : null;
+    const c = t ? await deps.repo.clientBySlug(scopeOf(req), t.clientSlug) : null;
+    if (!t || !c) return NOT_FOUND(reply, 'Conversation');
     const tab = (['texts', 'email', 'activity'] as const).find((x) => x === req.query.tab) as Tab | undefined;
-    return html(reply, conversationPage(t, { ...(await listOpts(req)), conversationId: req.params.id, tab }));
+    // The list beside it holds this client's conversations only.
+    const rows = await deps.repo.inbox({ clientIds: [t.clientId] });
+    return html(reply, conversationPage(t, { rows, client: { slug: c.slug, name: c.name }, agents: c.agents, attention: false, user: viewer(req), now: now(), tz: c.timezone, conversationId: req.params.id, tab }));
   });
 
   app.get('/console/a/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
@@ -170,9 +250,6 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
       .header('x-content-type-options', 'nosniff').header('cache-control', 'private, no-store')
       .send(a.content);
   });
-
-  app.get('/console/today', async (req: FastifyRequest<{ Querystring: ListQuery }>, reply) =>
-    html(reply, todayPage(await deps.repo.today(req.consoleUser!.scope), { user: req.consoleUser!.viewer, now: now(), client: req.query.client || undefined })));
 
   /** The agent's own message, if the user may see it. */
   async function outbound(req: FastifyRequest<{ Params: { id: string } }>) {

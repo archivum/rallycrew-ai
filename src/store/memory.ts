@@ -2,7 +2,7 @@
 // including atomic approval decisions and history ordering by time.
 import { randomUUID } from 'node:crypto';
 import type {
-  AgentRecord, AgentUpdate, ApprovalRecord, AuditEntry, ChannelRecord, ContactPayload, EmailMeta, FactPayload, NewApproval, NewAttachment,
+  AgentRecord, AgentUpdate, ApprovalRecord, AuditEntry, UsageEvent, ChannelRecord, ContactPayload, EmailMeta, FactPayload, NewApproval, NewAttachment,
   OnboardingQuestion, OnboardingSession, OutboxItem, Store, StoredMessage, UpdateKind, UpdateStatus,
 } from './types.js';
 import type { ChannelType } from '../channels/types.js';
@@ -34,6 +34,7 @@ export class MemoryStore implements Store {
   approvals: Approval[] = [];
   outbox: Outbox[] = [];
   auditLog: AuditEntry[] = [];
+  usage: UsageEvent[] = [];
   attachments: (NewAttachment & { clientId: string; messageId: string })[] = [];
   /** Test clock. Defaults to real time. */
   now: () => Date = () => new Date();
@@ -136,6 +137,7 @@ export class MemoryStore implements Store {
     return { messages: messages.slice(-limit), asOf };
   }
   async audit(entry: AuditEntry) { this.auditLog.push(entry); }
+  async recordUsage(e: UsageEvent) { this.usage.push(e); }
 
   async loadAgent(clientId: string, agentId: string) {
     const a = this.agents.find((x) => x.id === agentId && x.clientId === clientId);
