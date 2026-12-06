@@ -23,6 +23,7 @@
     "feedback": "tsx --env-file-if-exists=.env scripts/feedback.ts",
     "console": "tsx --env-file-if-exists=.env scripts/console-users.ts",
     "demo:aats": "tsx --env-file-if-exists=.env scripts/demo-aats.ts",
+    "setup:clearpath": "tsx --env-file-if-exists=.env scripts/setup-clearpath.ts",
     "costs": "tsx --env-file-if-exists=.env scripts/costs.ts"
   },
   "dependencies": {

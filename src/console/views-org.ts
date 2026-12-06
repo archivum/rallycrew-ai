@@ -24,7 +24,7 @@ const kpi = (label: string, value: string, hint = '', icon = '') =>
 const card = (title: string, icon: string, body: string, extra = '') => `<section class="card"><h2>${ic(icon)}${esc(title)}${extra}</h2>${body}</section>`;
 const clientUrl = (slug: string) => `/console/clients/${encodeURIComponent(slug)}`;
 const agentUrl = (client: string, agent: string) => `${clientUrl(client)}/agents/${encodeURIComponent(agent)}`;
-const TEMPLATE_LABEL: Record<string, string> = { property_manager: 'Property manager', intake: 'Client intake', invoicing: 'Invoicing' };
+const TEMPLATE_LABEL: Record<string, string> = { property_manager: 'Property manager', intake: 'Client intake', invoicing: 'Back office' };
 const templateLabel = (t: string) => TEMPLATE_LABEL[t] ?? t;
 const statusPill = (s: string) => `<span class="pill ${s === 'active' ? 'ok' : s === 'onboarding' ? 'blue' : 'warn'}">${esc(s === 'active' ? 'live' : s)}</span>`;
 const attentionOf = (c: ClientSummary) => c.pending + c.flags + c.escalations + c.problems;
@@ -229,7 +229,7 @@ export function skillsOf(a: Pick<AgentDetail, 'template' | 'config' | 'channels'
   const job: Record<string, string> = {
     property_manager: 'Handles tenant and guest questions, maintenance requests and house rules',
     intake: "Books consultations, collects documents and tells clients what's still outstanding",
-    invoicing: 'Prepares invoices and suggests prices from comparable jobs',
+    invoicing: 'Tracks the invoicing backlog with the team, drafts invoices and reminders, and helps with listing prices',
   };
   if (job[a.template]) skills.push({ icon: 'list', text: job[a.template]! });
   if (tools.includes('reply')) skills.push({ icon: 'chat', text: `Answers people${via.length ? ` by ${via.join(' and ')}` : ''}` });

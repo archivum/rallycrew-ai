@@ -183,7 +183,7 @@ test("intake: never gives advice, books only through approval, and sees only thi
 test('agent tools can only narrow the template, and escalation is always kept', () => {
   assert.deepEqual(allowedTools('property_manager'), ['reply', 'escalate_to_owner', 'request_approval', 'remember']);
   assert.deepEqual(allowedTools('property_manager', ['reply', 'send_money']), ['reply', 'escalate_to_owner']);
-  assert.deepEqual(allowedTools('invoicing'), ['reply', 'escalate_to_owner', 'remember'], 'invoicing cannot request approvals yet');
+  assert.deepEqual(allowedTools('invoicing'), ['reply', 'escalate_to_owner', 'request_approval', 'remember']);
   assert.deepEqual(allowedTools('property_manager', []), ['escalate_to_owner']);
 });
 
