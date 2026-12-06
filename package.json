@@ -21,7 +21,8 @@
     "profile": "tsx --env-file-if-exists=.env scripts/profile.ts",
     "onboard": "tsx --env-file-if-exists=.env scripts/onboard.ts",
     "feedback": "tsx --env-file-if-exists=.env scripts/feedback.ts",
-    "console": "tsx --env-file-if-exists=.env scripts/console-users.ts"
+    "console": "tsx --env-file-if-exists=.env scripts/console-users.ts",
+    "demo:aats": "tsx --env-file-if-exists=.env scripts/demo-aats.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

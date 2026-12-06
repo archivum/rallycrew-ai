@@ -49,7 +49,7 @@ test('channel, agent, people lookups', async () => {
   assert.equal(`${channel.clientSlug}.${channel.agentSlug}`, 'lechi.pm');
   assert.equal((await store.loadChannel(channel.clientId, channel.id))?.address, '+14165550100');
   assert.equal((await store.loadAgent(channel.clientId, channel.agentId))?.clientName, 'Le Chi');
-  assert.deepEqual(await store.findSender(channel.clientId, OWNER), { name: 'Jan', roles: ['approver', 'owner'] });
+  assert.deepEqual(await store.findSender(channel.clientId, OWNER), { name: 'Jan', roles: ['approver', 'owner'], notes: null });
   assert.deepEqual((await store.listPeople(channel.clientId, ['approver'])).map((p) => p.name), ['Jan']);
   assert.deepEqual(await store.listPeople(channel.clientId, ['worker']), []);
 });
@@ -124,7 +124,7 @@ test('email: channel lookups, metadata for threading, attachments, people by ema
 
   const p = (await pool.query(`INSERT INTO people (name, email) VALUES ('Pat', 'Pat@Example.com') RETURNING id`)).rows[0].id;
   await pool.query(`INSERT INTO client_people (client_id, person_id, role) VALUES ($1, $2, 'guest')`, [channel.clientId, p]);
-  assert.deepEqual(await store.findSender(channel.clientId, 'pat@example.com'), { name: 'Pat', roles: ['guest'] });
+  assert.deepEqual(await store.findSender(channel.clientId, 'pat@example.com'), { name: 'Pat', roles: ['guest'], notes: null });
 
   const r = (await store.recordInbound({ channel: email, from: 'pat@example.com', body: 'hi', providerMessageId: '<e1@x>', metadata: { subject: 'Parking', message_id: '<e1@x>', references: [] } }))!;
   await store.recordInbound({ channel: email, from: 'pat@example.com', body: 'again', providerMessageId: '<e2@x>', metadata: { subject: 'Re: Parking', message_id: '<e2@x>', references: ['<e1@x>'] } });
@@ -177,8 +177,8 @@ test('history spans a known person\'s channels; strangers stay separate', async 
 test('a person is recognised by any of their emails, and history joins across them', async () => {
   const email = (await store.findChannel('email', 'kira@agents.rallycrew.ai'))!;
   await pool.query(`UPDATE people SET email = 'jan@personal.example', other_emails = '{jan@work.example}' WHERE phone = $1`, [OWNER]);
-  assert.deepEqual(await store.findSender(channel.clientId, 'JAN@work.example'), { name: 'Jan', roles: ['approver', 'owner'] });
-  assert.deepEqual(await store.findSender(channel.clientId, 'jan@personal.example'), { name: 'Jan', roles: ['approver', 'owner'] });
+  assert.deepEqual(await store.findSender(channel.clientId, 'JAN@work.example'), { name: 'Jan', roles: ['approver', 'owner'], notes: null });
+  assert.deepEqual(await store.findSender(channel.clientId, 'jan@personal.example'), { name: 'Jan', roles: ['approver', 'owner'], notes: null });
   await store.recordInbound({ channel, from: OWNER, body: 'texted from phone', providerMessageId: 'j1' });
   const w = (await store.recordInbound({ channel: email, from: 'jan@work.example', body: 'emailed from work', providerMessageId: '<j2@x>' }))!;
   const bodies = (await store.recentMessages(channel.clientId, w.conversationId, 50)).messages.map((m) => m.body);
@@ -211,9 +211,9 @@ test('learning: sessions, staged updates, knowledge versions, contacts, onboardi
 
   // An existing person (Sam, by phone) gets the new role; their name and email are not overwritten.
   await store.addClientPerson(clientId, { name: 'Sam Tenant', phone: TENANT, email: 'sam2@example.com', role: 'worker', notes: null });
-  assert.deepEqual(await store.findSender(clientId, TENANT), { name: 'Sam', roles: ['tenant', 'worker'] });
+  assert.deepEqual(await store.findSender(clientId, TENANT), { name: 'Sam', roles: ['tenant', 'worker'], notes: null });
   await store.addClientPerson(clientId, { name: 'Dave Plumber', phone: '+14165550123', email: null, role: 'worker', notes: 'plumber' });
-  assert.deepEqual(await store.findSender(clientId, '+14165550123'), { name: 'Dave Plumber', roles: ['worker'] });
+  assert.deepEqual(await store.findSender(clientId, '+14165550123'), { name: 'Dave Plumber', roles: ['worker'], notes: 'plumber' });
 
   await store.setSessionStatus(s.id, 'submitted');
   assert.equal(await store.activeSession(clientId, agentId, '+14165550002'), null);

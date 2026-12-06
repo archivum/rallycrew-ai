@@ -58,14 +58,15 @@ export function createPgStore(pool: pg.Pool): Store {
     },
 
     async findSender(clientId, address) {
-      const { rows } = await pool.query<{ name: string; roles: string[] }>(
-        `SELECT p.name, array_agg(cp.role ORDER BY cp.role) AS roles
+      const { rows } = await pool.query<{ name: string; roles: string[]; notes: string | null }>(
+        `SELECT p.name, array_agg(cp.role ORDER BY cp.role) AS roles,
+                string_agg(NULLIF(trim(cp.metadata->>'notes'), ''), E'\n' ORDER BY cp.role) AS notes
            FROM people p JOIN client_people cp ON cp.person_id = p.id
           WHERE cp.client_id = $1 AND (p.phone = $2 OR lower(p.email) = lower($2) OR lower($2) = ANY(p.other_emails))
           GROUP BY p.id, p.name LIMIT 1`,
         [clientId, address],
       );
-      return rows[0] ? { name: rows[0].name, roles: rows[0].roles } : null;
+      return rows[0] ? { name: rows[0].name, roles: rows[0].roles, notes: rows[0].notes } : null;
     },
 
     async listPeople(clientId, roles) {

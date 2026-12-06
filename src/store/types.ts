@@ -103,6 +103,8 @@ export interface AgentUpdate {
 export interface SenderRecord {
   name: string | null;
   roles: string[];
+  /** What the business keeps on file about this person (client_people.metadata.notes), shown only in their own conversations. */
+  notes?: string | null;
 }
 
 export interface PersonRecord {

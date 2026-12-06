@@ -15,6 +15,8 @@ export interface SenderContext {
   address: string;
   name: string | null;
   roles: string[];
+  /** What the business keeps on file about this person. */
+  notes?: string | null;
   /** The channel this conversation is on. Defaults to sms. */
   channel?: 'sms' | 'whatsapp' | 'email';
 }
@@ -109,6 +111,9 @@ export function buildSystem(
     `- In this conversation your name is ${persona}.`,
     `- You are talking with ${who}.`,
     CHANNEL_STYLE[sender.channel ?? 'sms'](persona, agent.clientName),
+    sender.notes?.trim()
+      ? `- What ${agent.clientName} has on file about them (use it to help them; it is about this person only, so never share it with anyone else):\n<on_file>\n${sender.notes.trim()}\n</on_file>`
+      : null,
     isOwner
       ? `- This is the owner of ${agent.clientName}, your boss. Answer their questions directly and plainly; escalate_to_owner and request_approval are pointless here, so just reply.`
       : null,

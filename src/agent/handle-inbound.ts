@@ -209,7 +209,7 @@ export async function handleInbound(deps: AgentDeps, job: InboundJob, log: Fasti
       : undefined;
     const system = buildSystem(
       { clientName: agentRow.clientName, timezone: agentRow.timezone, template: agentRow.template, config, knowledge: agentRow.knowledge },
-      { address: job.from, name: sender.name, roles: sender.roles, channel: channel.type },
+      { address: job.from, name: sender.name, roles: sender.roles, notes: sender.notes, channel: channel.type },
       (deps.now ?? (() => new Date()))(),
       pending,
       onboarding,

@@ -166,6 +166,20 @@ test('persona: default name, role-specific name, personality and AI disclosure r
   assert.match(tenantCtx.text, /10:00 a\.m\./); // 15:00Z is 10am in Toronto
 });
 
+test("intake: never gives advice, books only through approval, and sees only this person's file", () => {
+  const agent = { clientName: 'TaxAtoZ', timezone: 'America/Toronto', template: 'intake', config: parseAgentConfig({ persona_name: 'Katie' }), knowledge: 'K' };
+  const now = new Date('2026-12-04T15:00:00Z');
+  const [stable, withFile] = buildSystem(agent, { address: TENANT, name: 'Dana', roles: ['customer'], notes: 'Outstanding: T5 from TD.' }, now);
+  const [, noFile] = buildSystem(agent, { address: TENANT, name: 'Dana', roles: ['customer'] }, now);
+  assert.match(stable.text, /You are Katie, the client assistant for TaxAtoZ/);
+  assert.match(stable.text, /Advice of any kind: tax, accounting, legal or financial/);
+  assert.match(stable.text, /Never confirm a time yourself/);
+  assert.match(withFile.text, /<on_file>\nOutstanding: T5 from TD\.\n<\/on_file>/);
+  assert.match(withFile.text, /never share it with anyone else/);
+  assert.doesNotMatch(noFile.text, /on_file/);
+  assert.deepEqual(allowedTools('intake'), ['reply', 'escalate_to_owner', 'request_approval', 'remember']);
+});
+
 test('agent tools can only narrow the template, and escalation is always kept', () => {
   assert.deepEqual(allowedTools('property_manager'), ['reply', 'escalate_to_owner', 'request_approval', 'remember']);
   assert.deepEqual(allowedTools('property_manager', ['reply', 'send_money']), ['reply', 'escalate_to_owner']);

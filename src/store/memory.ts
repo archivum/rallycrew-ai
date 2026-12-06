@@ -7,7 +7,7 @@ import type {
 } from './types.js';
 import type { ChannelType } from '../channels/types.js';
 
-export interface MemoryPerson { id: string; name: string; phone: string | null; email?: string | null; otherEmails?: string[]; roles: string[] }
+export interface MemoryPerson { id: string; name: string; phone: string | null; email?: string | null; otherEmails?: string[]; roles: string[]; notes?: string | null }
 
 /** Same matching as Postgres: phone, main email or any other email, emails case-insensitive. */
 const isPerson = (p: MemoryPerson, address: string) =>
@@ -143,7 +143,7 @@ export class MemoryStore implements Store {
   }
   async findSender(clientId: string, address: string) {
     const p = this.people.find((x) => x.clientId === clientId && isPerson(x, address));
-    return p ? { name: p.name, roles: [...p.roles].sort() } : null;
+    return p ? { name: p.name, roles: [...p.roles].sort(), notes: p.notes ?? null } : null;
   }
   async listPeople(clientId: string, roles: string[]) {
     return this.people.filter((p) => p.clientId === clientId && p.roles.some((r) => roles.includes(r)))
@@ -262,10 +262,11 @@ export class MemoryStore implements Store {
       if (!existing.roles.includes(p.role)) existing.roles.push(p.role);
       existing.phone ??= p.phone;
       existing.email ??= p.email;
+      if (p.notes) existing.notes = existing.notes ? `${existing.notes}\n${p.notes}` : p.notes;
       return existing.id;
     }
     const id = randomUUID();
-    this.people.push({ id, clientId, name: p.name, phone: p.phone, email: p.email, roles: [p.role] });
+    this.people.push({ id, clientId, name: p.name, phone: p.phone, email: p.email, roles: [p.role], notes: p.notes });
     return id;
   }
 }
