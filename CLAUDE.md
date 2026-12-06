@@ -65,6 +65,7 @@ Customer-facing email addresses use the agent's persona name instead (`kira@agen
 A phone-friendly web view of every conversation, served by the same Fastify server (`src/console/`).
 - Sign-in by single-use emailed link (15 min), then a signed httpOnly cookie (30 days). Only `CONSOLE_ADMINS` emails and `console_users` rows get a link. Opening the link shows a button; only the POST signs in, so mail scanners can't use it up.
 - Every console query is scoped: operators see all clients, a `client` user only their own.
+- Client users see their company's name (`clients.display_name`, else `legal_name`) and no Rally Crew internals: no agent slugs, onboarding progress or delivery problems. Operators can filter by client. Manage access with `npm run console`.
 - Pages: Inbox (badges for escalated, pending, flagged, held, learned, CC), Conversation (messages plus audit events inline, via `audit_log.conversation_id`), Today.
 - Feedback on an agent's message: 🚩 Flag (to the `feedback` table, read with `npm run feedback`) or 🧠 Teach (applied to knowledge at once as a new version).
 - Daily digest after 8am Toronto to `DIGEST_TO`, from the sweeper, once a day (`digests_sent`), skipped on quiet days.
@@ -94,3 +95,4 @@ DIGEST_TO=                  # daily digest recipients
 - `npm run build && npm start`: production
 - `npm test`: unit tests (approval parsing, routing)
 - `npm run feedback -- list | resolve <id>`: console feedback
+- `npm run console -- list | add <email> (--client <slug> | --operator) | remove <email>`: console access

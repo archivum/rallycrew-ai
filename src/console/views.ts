@@ -177,7 +177,9 @@ if(m&&m[1]!==document.querySelector('meta[name=v]').content)location.reload()}ca
 
 // ---------- shell ----------
 type Nav = 'inbox' | 'overview';
-interface ShellOpts { nav: Nav; user: string; version: string; attention?: number; detail?: boolean; poll?: number; script?: string }
+/** Who is looking: an operator (Rally Crew, every client) or a client user, shown their own company's name. */
+export interface Viewer { email: string; operator: boolean; org?: string }
+interface ShellOpts { nav: Nav; user: Viewer; version: string; attention?: number; detail?: boolean; poll?: number; script?: string }
 
 function head(title: string, extra = ''): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -187,13 +189,14 @@ ${extra}<style>${CSS}</style></head>`;
 }
 
 const BRAND = `<div class="brand"><span class="logo">RC</span><div>Rally Crew<small>Agent console</small></div></div>`;
+const brandFor = (v: Viewer) => (v.operator || !v.org ? BRAND : `<div class="brand"><span class="logo">RC</span><div>${esc(v.org)}<small>with Rally Crew</small></div></div>`);
 
 function shell(title: string, content: string, o: ShellOpts): string {
   const navItem = (k: Nav, href: string, icon: string, label: string, count?: number) =>
     `<a href="${href}" class="${o.nav === k ? 'on' : ''}">${ic(icon)}${label}${count ? `<span class="count">${count}</span>` : ''}</a>`;
   return `${head(title, `<meta name="v" content="${esc(o.version)}">`)}<body><div class="shell ${o.detail ? 'has-detail' : 'no-detail'}">
-<aside class="side">${BRAND}<nav class="nav">${navItem('overview', '/console/today', 'grid', 'Overview', o.attention)}${navItem('inbox', '/console', 'inbox', 'Conversations')}</nav>
-<div class="foot">${esc(o.user)}<form method="post" action="/console/logout"><button>${ic('out')}Sign out</button></form></div></aside>
+<aside class="side">${brandFor(o.user)}<nav class="nav">${navItem('overview', '/console/today', 'grid', 'Overview', o.attention)}${navItem('inbox', '/console', 'inbox', 'Conversations')}</nav>
+<div class="foot">${esc(o.user.email)}<form method="post" action="/console/logout"><button>${ic('out')}Sign out</button></form></div></aside>
 <div class="main">${content}</div>
 <nav class="tabbar"><a href="/console/today" class="${o.nav === 'overview' ? 'on' : ''}">${ic('grid')}Overview</a><a href="/console" class="${o.nav === 'inbox' ? 'on' : ''}">${ic('inbox')}Conversations</a></nav>
 </div>${o.poll ? POLL(o.poll) : ''}${o.script ?? ''}</body></html>`;
@@ -255,7 +258,7 @@ function listHtml(rows: InboxRow[], o: ListOpts): string {
 
 const listVersion = (rows: InboxRow[]) => rows.slice(0, 30).map((r) => `${r.firstConversationId}:${r.lastAt.getTime()}:${r.pending}${r.flags}${r.escalations}${r.held}${r.learned}`).join('|');
 
-export function inboxPage(rows: InboxRow[], o: ListOpts & { user: string }): string {
+export function inboxPage(rows: InboxRow[], o: ListOpts & { user: Viewer }): string {
   const empty = `<section class="detail"><div class="empty">${ic('chat')}<div>Select a conversation</div></div></section>`;
   return shell('Conversations', listHtml(rows, o) + empty, { nav: 'inbox', user: o.user, version: listVersion(rows), attention: rows.filter(needsAttention).length, poll: 30000 });
 }
@@ -397,7 +400,7 @@ export function defaultTab(t: Timeline): Tab {
   return last?.channel === 'email' ? 'email' : 'texts';
 }
 
-export function conversationPage(t: Timeline, o: ListOpts & { user: string; rows: InboxRow[]; conversationId: string; tab?: Tab }): string {
+export function conversationPage(t: Timeline, o: ListOpts & { user: Viewer; rows: InboxRow[]; conversationId: string; tab?: Tab }): string {
   const tab = o.tab ?? defaultTab(t);
   const msgs = t.items.filter((i): i is TimelineMessage => i.kind === 'message');
   const nTexts = msgs.filter((m) => m.channel !== 'email').length;
@@ -410,7 +413,7 @@ export function conversationPage(t: Timeline, o: ListOpts & { user: string; rows
     t.phone ? `<span>${ic('phone')}${esc(prettyPhone(t.phone))}</span>` : '',
     ...t.emails.map((e) => `<span>${ic('mail')}${esc(e)}</span>`),
     ...(!t.phone && !t.emails.length ? t.counterparts.map((c) => `<span>${ic(c.includes('@') ? 'mail' : 'phone')}${esc(displayAddr(c))}</span>`) : []),
-    `<span>with ${esc(t.persona ?? 'agent')} · ${esc(`${t.clientSlug}.${t.agentSlug}`)}</span>`,
+    `<span>with ${esc(t.persona ?? 'agent')}${o.user.operator ? ` · ${esc(`${t.clientSlug}.${t.agentSlug}`)}` : ''}</span>`,
   ].join('');
   const roles = (t.roles ?? '').split(', ').filter(Boolean).map((r) => `<span class="pill blue" style="vertical-align:2px">${esc(r)}</span>`).join(' ');
   const pane = tab === 'email' ? emailPane(t, o.now) : tab === 'activity' ? activityPane(t, o.now) : textsPane(t, o.now);
@@ -426,22 +429,35 @@ export function conversationPage(t: Timeline, o: ListOpts & { user: string; rows
 }
 
 // ---------- overview ----------
-export function todayPage(d: TodayData, o: { user: string; tz?: string; now?: Date }): string {
+export function todayPage(all: TodayData, o: { user: Viewer; tz?: string; now?: Date; client?: string }): string {
   const tz = o.tz ?? 'America/Toronto';
+  const op = o.user.operator;
+  // Operators can narrow the overview to one client; client users only ever have their own.
+  const clients = op ? [...new Set([...all.approvals, ...all.sessions, ...all.flags, ...all.problems].map((x) => x.clientSlug))].sort() : [];
+  const pick = <T extends { clientSlug: string }>(xs: T[]) => (o.client ? xs.filter((x) => x.clientSlug === o.client) : xs);
+  const d: TodayData = { approvals: pick(all.approvals), sessions: pick(all.sessions), flags: pick(all.flags), problems: pick(all.problems) };
+  const who = (slug: string) => (op ? `${esc(slug)} · ` : '');
   const link = (id: string | null, inner: string) => (id ? `<a class="item" href="/console/c/${esc(id)}">${inner}</a>` : `<div class="item">${inner}</div>`);
   const card = (title: string, icon: string, rows: string[], empty: string) =>
     `<section class="card"><h2>${ic(icon)}${esc(title)}${rows.length ? `<span class="pill" style="margin-left:auto">${rows.length}</span>` : ''}</h2>${rows.length ? rows.join('') : `<div class="none">${esc(empty)}</div>`}</section>`;
   const kpi = (label: string, icon: string, v: number) => `<div class="kpi"><div class="l">${ic(icon)}${esc(label)}</div><div class="v">${v}</div></div>`;
   const active = d.sessions.filter((s) => s.status === 'active');
-  const content = `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>
+  const chips = clients.length > 1
+    ? `<div class="chips" style="margin:-6px 0 18px">${clients.map((c) => `<a href="/console/today${o.client === c ? '' : `?client=${encodeURIComponent(c)}`}" class="${o.client === c ? 'on' : ''}">${esc(c)}</a>`).join('')}</div>` : '';
+  const approvals = card('Awaiting approval', 'clock', d.approvals.map((a) => link(a.conversationId, `<span class="pill warn">${esc(a.code)}</span><div><div class="t">${esc(a.summary)}</div><div class="s">${who(a.clientSlug)}asked ${esc(fmtTime(a.createdAt, tz, o.now))}</div></div><div class="r">expires<br>${esc(fmtTime(a.expiresAt, tz, o.now))}</div>`)), 'Nothing is waiting for a decision.');
+  const onboarding = card('Onboarding', 'list', d.sessions.map((s) => `<div class="item">${avatar(s.address, { small: true })}<div><div class="t">${esc(s.address)}</div><div class="s">${esc(s.clientSlug)} · started ${esc(fmtTime(s.startedAt, tz, o.now))} · ${s.staged} noted for review</div><div class="bar"><i style="width:${s.total ? Math.round((s.covered / s.total) * 100) : 0}%"></i></div></div><div class="r"><span class="pill ${s.status === 'active' ? 'blue' : 'ok'}">${esc(s.status)}</span><br>${s.covered}/${s.total} answered</div></div>`), 'No onboarding in the last week.');
+  const flags = card('Open flags', 'flag', d.flags.map((f) => link(f.conversationId, `<div><div class="t">${esc(f.note)}</div><div class="s">${f.messageBody ? `on “${esc(f.messageBody.slice(0, 120))}” · ` : ''}${esc(f.author)}</div></div><div class="r">${esc(fmtTime(f.createdAt, tz, o.now))}</div>`)), 'No open flags.');
+  const problems = card('Problems (last 3 days)', 'alert', d.problems.map((p) => link(p.conversationId, `<div><div class="t">${esc(eventText(p.action, p.detail, tz))}</div><div class="s">${esc(p.clientSlug)}</div></div><div class="r">${esc(fmtTime(p.createdAt, tz, o.now))}</div>`)), 'No problems.');
+  // Onboarding progress and delivery problems are Rally Crew's to deal with, so client users don't see them.
+  const content = op
+    ? `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>${chips}
 <div class="kpis">${kpi('Awaiting approval', 'clock', d.approvals.length)}${kpi('Open flags', 'flag', d.flags.length)}${kpi('Onboarding now', 'list', active.length)}${kpi('Problems (3 days)', 'alert', d.problems.length)}</div>
-${card('Awaiting approval', 'clock', d.approvals.map((a) => link(a.conversationId, `<span class="pill warn">${esc(a.code)}</span><div><div class="t">${esc(a.summary)}</div><div class="s">${esc(a.clientSlug)} · asked ${esc(fmtTime(a.createdAt, tz, o.now))}</div></div><div class="r">expires<br>${esc(fmtTime(a.expiresAt, tz, o.now))}</div>`)), 'Nothing is waiting for a decision.')}
-${card('Onboarding', 'list', d.sessions.map((s) => `<div class="item">${avatar(s.address, { small: true })}<div><div class="t">${esc(s.address)}</div><div class="s">${esc(s.clientSlug)} · started ${esc(fmtTime(s.startedAt, tz, o.now))} · ${s.staged} noted for review</div><div class="bar"><i style="width:${s.total ? Math.round((s.covered / s.total) * 100) : 0}%"></i></div></div><div class="r"><span class="pill ${s.status === 'active' ? 'blue' : 'ok'}">${esc(s.status)}</span><br>${s.covered}/${s.total} answered</div></div>`), 'No onboarding in the last week.')}
-${card('Open flags', 'flag', d.flags.map((f) => link(f.conversationId, `<div><div class="t">${esc(f.note)}</div><div class="s">${f.messageBody ? `on “${esc(f.messageBody.slice(0, 120))}” · ` : ''}${esc(f.author)}</div></div><div class="r">${esc(fmtTime(f.createdAt, tz, o.now))}</div>`)), 'No open flags.')}
-${card('Problems (last 3 days)', 'alert', d.problems.map((p) => link(p.conversationId, `<div><div class="t">${esc(eventText(p.action, p.detail, tz))}</div><div class="s">${esc(p.clientSlug)}</div></div><div class="r">${esc(fmtTime(p.createdAt, tz, o.now))}</div>`)), 'No problems.')}
-</div></div>`;
-  const attention = d.approvals.length + d.flags.length + d.problems.length;
-  return shell('Overview', content, { nav: 'overview', user: o.user, version: `${d.approvals.length}:${d.flags.length}:${d.problems.length}:${d.sessions.map((s) => s.covered).join(',')}`, attention, poll: 30000 });
+${approvals}${onboarding}${flags}${problems}</div></div>`
+    : `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>
+<div class="kpis">${kpi('Awaiting approval', 'clock', d.approvals.length)}${kpi('Open flags', 'flag', d.flags.length)}</div>
+${approvals}${flags}</div></div>`;
+  const attention = d.approvals.length + d.flags.length + (op ? d.problems.length : 0);
+  return shell('Overview', content, { nav: 'overview', user: o.user, version: `${o.client ?? ''}:${d.approvals.length}:${d.flags.length}:${d.problems.length}:${d.sessions.map((s) => s.covered).join(',')}`, attention, poll: 30000 });
 }
 
 export const MANIFEST = JSON.stringify({

@@ -40,7 +40,7 @@ function timeline(): Timeline {
 }
 
 /** The console over a fake repo that records which scope each read used. */
-async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'client'; clientId: string | null }> } = {}) {
+async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'client'; clientId: string | null; clientName?: string }> } = {}) {
   const s = makeStore();
   const users = new Map(Object.entries(opts.users ?? {}));
   const logins = new Map<string, { email: string; expiresAt: Date; used: boolean }>();
@@ -144,6 +144,25 @@ test('a client user only ever queries their own client', async () => {
   const conv = await app.inject({ method: 'GET', url: `/console/c/${CONV}`, headers: c });
   assert.equal(conv.statusCode, 404, "another client's conversation is not found");
   assert.ok(scopes.length >= 3 && scopes.every((s) => JSON.stringify(s.clientIds) === '["other-client"]'));
+});
+
+test("a client user sees their own company's name and none of Rally Crew's internals", async () => {
+  const { app, cookie } = await consoleApp({ users: { 'nader@example.com': { role: 'client', clientId: channel.clientId, clientName: 'TaxAtoZ' } } });
+  const c = { cookie: cookie('nader@example.com') };
+  const today = await app.inject({ method: 'GET', url: '/console/today', headers: c });
+  assert.equal(today.statusCode, 200);
+  assert.match(today.body, /TaxAtoZ<small>with Rally Crew/);
+  assert.doesNotMatch(today.body, /Onboarding|Problems/);
+  const conv = await app.inject({ method: 'GET', url: `/console/c/${CONV}`, headers: c });
+  assert.equal(conv.statusCode, 200);
+  assert.match(conv.body, /with Kira</);
+  assert.doesNotMatch(conv.body, /lechi\.pm/, 'internal agent names stay hidden');
+
+  const { app: opApp, cookie: opCookie } = await consoleApp();
+  const opToday = await opApp.inject({ method: 'GET', url: '/console/today', headers: { cookie: opCookie(ADMIN) } });
+  assert.match(opToday.body, /Agent console/);
+  assert.match(opToday.body, /Onboarding/);
+  assert.match(opToday.body, /Problems/);
 });
 
 test('the conversation page escapes everything people wrote', async () => {

@@ -98,9 +98,41 @@ const n = (v: unknown) => Number(v ?? 0);
 
 export function createPgConsoleRepo(pool: pg.Pool) {
   return {
-    async consoleUser(email: string): Promise<{ role: 'operator' | 'client'; clientId: string | null } | null> {
-      const { rows } = await pool.query(`SELECT role, client_id FROM console_users WHERE email = lower($1)`, [email]);
-      return rows[0] ? { role: rows[0].role, clientId: rows[0].client_id } : null;
+    async consoleUser(email: string): Promise<{ role: 'operator' | 'client'; clientId: string | null; clientName?: string | null } | null> {
+      const { rows } = await pool.query(
+        `SELECT u.role, u.client_id, COALESCE(cl.display_name, cl.legal_name) AS client_name
+           FROM console_users u LEFT JOIN clients cl ON cl.id = u.client_id WHERE u.email = lower($1)`,
+        [email],
+      );
+      return rows[0] ? { role: rows[0].role, clientId: rows[0].client_id, clientName: rows[0].client_name } : null;
+    },
+
+    async listConsoleUsers(): Promise<{ email: string; role: string; clientSlug: string | null; createdAt: Date }[]> {
+      const { rows } = await pool.query(
+        `SELECT u.email, u.role, cl.slug, u.created_at FROM console_users u LEFT JOIN clients cl ON cl.id = u.client_id ORDER BY u.role DESC, cl.slug NULLS FIRST, u.email`,
+      );
+      return rows.map((r) => ({ email: r.email, role: r.role, clientSlug: r.slug, createdAt: r.created_at }));
+    },
+
+    /** Gives an email console access: an operator (every client) or a client user (one client). */
+    async upsertConsoleUser(email: string, clientSlug: string | null): Promise<'ok' | 'no-client'> {
+      let clientId: string | null = null;
+      if (clientSlug) {
+        const { rows } = await pool.query(`SELECT id FROM clients WHERE slug = $1`, [clientSlug]);
+        if (!rows[0]) return 'no-client';
+        clientId = rows[0].id;
+      }
+      await pool.query(
+        `INSERT INTO console_users (email, role, client_id) VALUES (lower($1), $2, $3)
+         ON CONFLICT (email) DO UPDATE SET role = EXCLUDED.role, client_id = EXCLUDED.client_id`,
+        [email, clientId ? 'client' : 'operator', clientId],
+      );
+      return 'ok';
+    },
+
+    async removeConsoleUser(email: string): Promise<boolean> {
+      const { rowCount } = await pool.query(`DELETE FROM console_users WHERE email = lower($1)`, [email]);
+      return (rowCount ?? 0) > 0;
     },
 
     async ensureOperator(email: string) {

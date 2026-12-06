@@ -20,7 +20,8 @@
     "migrate:prod": "node dist/scripts/migrate.js",
     "profile": "tsx --env-file-if-exists=.env scripts/profile.ts",
     "onboard": "tsx --env-file-if-exists=.env scripts/onboard.ts",
-    "feedback": "tsx --env-file-if-exists=.env scripts/feedback.ts"
+    "feedback": "tsx --env-file-if-exists=.env scripts/feedback.ts",
+    "console": "tsx --env-file-if-exists=.env scripts/console-users.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

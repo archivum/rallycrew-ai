@@ -10,7 +10,7 @@ import { COOKIE, LINK_TTL_MS, RateLimiter, hashToken, newToken, readCookie, sess
 import type { ConsoleRepo, Scope } from './repo.js';
 import { SERIF_ITALIC, SERIF_REGULAR } from './fonts.js';
 import { ICON_180, ICON_512 } from './icons.js';
-import { MANIFEST, confirmPage, conversationPage, inboxPage, loginPage, todayPage, type Tab } from './views.js';
+import { MANIFEST, confirmPage, conversationPage, inboxPage, loginPage, todayPage, type Tab, type Viewer } from './views.js';
 
 export interface ConsoleDeps {
   repo: Pick<ConsoleRepo, 'consoleUser' | 'ensureOperator' | 'createLogin' | 'consumeLogin' | 'inbox' | 'timeline' | 'messageForFeedback' | 'addFeedback' | 'attachment' | 'today'>;
@@ -26,7 +26,7 @@ export interface ConsoleDeps {
 }
 
 declare module 'fastify' {
-  interface FastifyRequest { consoleUser?: { email: string; scope: Scope } }
+  interface FastifyRequest { consoleUser?: { email: string; scope: Scope; viewer: Viewer } }
 }
 
 const PUBLIC = new Set(['/console/login', '/console/auth', '/console/code', '/console/manifest.webmanifest', '/console/icon.png', '/console/icon-512.png', '/console/icon-rc2-180.png', '/console/icon-rc2-512.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
@@ -54,14 +54,14 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
     const email = verifySession(readCookie(req.headers.cookie, COOKIE), deps.secret, now().getTime());
     const user = email ? await access(email) : null;
     if (!email || !user) return reply.redirect('/console/login');
-    req.consoleUser = { email, scope: user };
+    req.consoleUser = { email, scope: user.scope, viewer: { email, operator: user.scope.clientIds === null, org: user.org } };
   });
 
-  /** What this email may see, or null when it has no access. */
-  async function access(email: string): Promise<Scope | null> {
+  /** What this email may see (and, for a client user, their company's name), or null when it has no access. */
+  async function access(email: string): Promise<{ scope: Scope; org?: string } | null> {
     const row = await deps.repo.consoleUser(email);
-    if (row?.role === 'client' && row.clientId) return { clientIds: [row.clientId] };
-    if (row?.role === 'operator' || admins.has(email)) return { clientIds: null };
+    if (row?.role === 'client' && row.clientId) return { scope: { clientIds: [row.clientId] }, org: row.clientName ?? undefined };
+    if (row?.role === 'operator' || admins.has(email)) return { scope: { clientIds: null } };
     return null;
   }
 
@@ -144,7 +144,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
   const listOpts = async (req: FastifyRequest<{ Querystring: ListQuery }>) => {
     const rows = await deps.repo.inbox(req.consoleUser!.scope);
     const clients = [...new Set(rows.map((r) => r.clientSlug))].sort();
-    return { rows, attention: req.query.attention === '1', client: req.query.client || undefined, clients, now: now(), user: req.consoleUser!.email };
+    return { rows, attention: req.query.attention === '1', client: req.query.client || undefined, clients, now: now(), user: req.consoleUser!.viewer };
   };
 
   app.get('/console', async (req: FastifyRequest<{ Querystring: ListQuery }>, reply) => {
@@ -171,7 +171,8 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
       .send(a.content);
   });
 
-  app.get('/console/today', async (req, reply) => html(reply, todayPage(await deps.repo.today(req.consoleUser!.scope), { user: req.consoleUser!.email, now: now() })));
+  app.get('/console/today', async (req: FastifyRequest<{ Querystring: ListQuery }>, reply) =>
+    html(reply, todayPage(await deps.repo.today(req.consoleUser!.scope), { user: req.consoleUser!.viewer, now: now(), client: req.query.client || undefined })));
 
   /** The agent's own message, if the user may see it. */
   async function outbound(req: FastifyRequest<{ Params: { id: string } }>) {

@@ -25,7 +25,7 @@ before(async () => {
   await server.initialise();
   await server.start();
   await server.createDatabase('rc');
-  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql']);
+  assert.deepEqual(await migrate(url), ['001_init.sql', '002_approvals_outbox.sql', '003_email.sql', '004_agent_versions.sql', '005_person_other_emails.sql', '006_learning.sql', '007_persona.sql', '008_console.sql', '009_client_display_name.sql']);
   assert.deepEqual(await migrate(url), [], 'migrations are idempotent');
   pool = new pg.Pool({ connectionString: url });
   store = createPgStore(pool);
@@ -254,7 +254,17 @@ test('attachments: only those on messages not yet answered', async () => {
 test('console: sign-ins once, scoped inbox and timeline, feedback, backfill, digest once a day', async () => {
   const repo = createPgConsoleRepo(pool);
   await repo.ensureOperator('jan@example.com');
-  assert.deepEqual(await repo.consoleUser('jan@example.com'), { role: 'operator', clientId: null });
+  assert.deepEqual(await repo.consoleUser('jan@example.com'), { role: 'operator', clientId: null, clientName: null });
+  // Client users: see one client, under its short name when it has one.
+  assert.equal(await repo.upsertConsoleUser('Nader@Example.com', 'nope'), 'no-client');
+  assert.equal(await repo.upsertConsoleUser('Nader@Example.com', 'lechi'), 'ok');
+  assert.equal((await repo.consoleUser('nader@example.com'))?.clientName, 'Le Chi');
+  await pool.query(`UPDATE clients SET display_name = 'LC' WHERE slug = 'lechi'`);
+  assert.deepEqual((await repo.listConsoleUsers()).map((u) => [u.email, u.role, u.clientSlug]), [['jan@example.com', 'operator', null], ['nader@example.com', 'client', 'lechi']]);
+  assert.equal((await repo.consoleUser('nader@example.com'))?.clientName, 'LC');
+  assert.equal(await repo.removeConsoleUser('nader@example.com'), true);
+  assert.equal(await repo.consoleUser('nader@example.com'), null);
+  await pool.query(`UPDATE clients SET display_name = NULL WHERE slug = 'lechi'`);
   await repo.createLogin('h1', 'jan@example.com', new Date(Date.now() + 60_000));
   assert.equal(await repo.consumeLogin('h1', new Date()), 'jan@example.com');
   assert.equal(await repo.consumeLogin('h1', new Date()), null, 'single use');
