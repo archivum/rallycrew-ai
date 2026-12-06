@@ -113,7 +113,7 @@ export interface AgentDetail extends AgentCard {
   stats: { conversations: number; inbound: number; outbound: number; escalations: number; approvals: number; flags: number };
 }
 
-export interface Kpis { clients: number; agents: number; conversations: number; messages: number; escalations: number }
+export interface Kpis { clients: number; agents: number; liveAgents: number; conversations: number; messages: number; escalations: number }
 
 const SCOPE_SQL = (col: string, n: number) => `($${n}::uuid[] IS NULL OR ${col} = ANY($${n}::uuid[]))`;
 
@@ -376,13 +376,14 @@ export function createPgConsoleRepo(pool: pg.Pool) {
       const { rows } = await pool.query(
         `SELECT (SELECT count(*) FROM clients WHERE status = 'active' AND ${SCOPE_SQL('id', 1)}) AS clients,
                 (SELECT count(*) FROM agents WHERE status IN ('active', 'onboarding') AND ${SCOPE_SQL('client_id', 1)}) AS agents,
+                (SELECT count(*) FROM agents WHERE status = 'active' AND ${SCOPE_SQL('client_id', 1)}) AS live_agents,
                 (SELECT count(DISTINCT conversation_id) FROM messages WHERE created_at > now() - interval '7 days' AND ${SCOPE_SQL('client_id', 1)}) AS conversations,
                 (SELECT count(*) FROM messages WHERE created_at > now() - interval '7 days' AND ${SCOPE_SQL('client_id', 1)}) AS messages,
                 (SELECT count(*) FROM audit_log WHERE action = 'escalate_to_owner' AND created_at > now() - interval '7 days' AND ${SCOPE_SQL('client_id', 1)}) AS escalations`,
         [scope.clientIds],
       );
       const r = rows[0];
-      return { clients: n(r.clients), agents: n(r.agents), conversations: n(r.conversations), messages: n(r.messages), escalations: n(r.escalations) };
+      return { clients: n(r.clients), agents: n(r.agents), liveAgents: n(r.live_agents), conversations: n(r.conversations), messages: n(r.messages), escalations: n(r.escalations) };
     },
 
     /** The message (if in scope), for feedback. */

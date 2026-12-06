@@ -97,7 +97,7 @@ async function consoleApp(opts: { users?: Record<string, { role: 'operator' | 'c
     agentCards: async () => [AGENT_CARD],
     people: async () => [{ name: 'Mike LeChi', phone: '+14165550100', email: null, roles: ['owner', 'approver'] }],
     agentDetail: async (_clientId, slug) => (slug === 'pm' ? AGENT_DETAIL : null),
-    kpis: async (scope) => { scopes.push(scope); return { clients: 1, agents: 1, conversations: 3, messages: 12, escalations: 1 }; },
+    kpis: async (scope) => { scopes.push(scope); return { clients: 1, agents: 1, liveAgents: 1, conversations: 3, messages: 12, escalations: 1 }; },
   };
   const costs: ConsoleDeps['costs'] = {
     rows: async (from, to) => ({ from, to, claude: [{ clientId: channel.clientId, agentId: channel.agentId, day: '2026-12-05', usd: 1.5 }], smsEstimate: [], twilioActual: [], numbers: [], fixedMonthlyUsd: 0, activeClientIds: [channel.clientId] }),

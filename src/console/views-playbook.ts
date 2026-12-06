@@ -76,10 +76,10 @@ ${addHere(s.id, s.phase) ? `<li class="pbgap">${addHere(s.id, s.phase)}</li>` : 
     ? `<section class="card"><h2>${ic('clock')}Recent changes</h2>${d.changes.map((c) => `<div class="item"><div style="min-width:0"><div class="t">${esc(c.by)} ${esc(c.action)} <b>${esc(c.title)}</b></div><div class="s">${esc(fmtTime(c.at, TZ, o.now))}</div></div></div>`).join('')}</section>`
     : '';
 
-  const body = `<div class="page"><div class="pbwrap">
-<div class="pbhead"><div><h1 class="serif" style="margin-bottom:6px">Playbook</h1>
-<nav class="ctabs">${PLAYBOOKS.map((p) => `<a href="/console/playbook/${p.slug}" class="${p.slug === book.slug ? 'on' : ''}">${esc(p.title)}</a>`).join('')}</nav></div>
+  const body = `<div class="page"><div class="wrap wide">
+<div class="phead"><h1>Playbook</h1>
 <a class="btn${o.edit ? ' primary' : ''}" href="${o.edit ? base : `${base}?edit=1`}">${o.edit ? `${ic('check')}Done` : `${ic('edit')}Edit`}</a></div>
+<nav class="ctabs">${PLAYBOOKS.map((p) => `<a href="/console/playbook/${p.slug}" class="${p.slug === book.slug ? 'on' : ''}">${esc(p.title)}</a>`).join('')}</nav>
 <p class="pbblurb">${esc(book.blurb)}${o.edit ? ' Every change is logged with who made it.' : ''}</p>
 <div class="pbsum"><span>${plural(d.steps.length, 'step')} · ${plural(phases.length, 'phase')}${span ? ` · ${esc(span)}` : ''}</span>
 <span class="pblegend">${counts.map(([a, n]) => `${actorPill(a)}<small>${n}</small>`).join('')}</span></div>

@@ -79,9 +79,9 @@ ${noFee.length ? `<div class="item" style="border-top:1px solid var(--line2)"><s
 ${top.map((c) => clientRow(c, f.clients.get(c.id), f.fx, o.now)).join('') || '<div class="none">No clients yet.</div>'}
 ${d.clients.length > top.length ? `<a class="item" href="/console/clients"><div class="t">All ${d.clients.length} clients</div></a>` : ''}`;
   const k = d.kpis;
-  const content = `<div class="page"><div class="wrap" style="max-width:980px"><h1>Overview</h1>
+  const content = `<div class="page"><div class="wrap wide"><h1>Overview</h1>
 ${card('Needs attention', 'alert', attention || '<div class="none">Nothing needs you right now.</div>', needs.length ? `<span class="pill" style="margin-left:auto">${needs.length}</span>` : '')}
-<div class="kpis">${kpi('Active clients', String(k.clients))}${kpi('Live agents', String(k.agents))}${kpi('Conversations', String(k.conversations), 'last 7 days')}${kpi('Messages', String(k.messages), 'last 7 days')}${kpi('Escalations', String(k.escalations), 'last 7 days')}</div>
+<div class="kpis">${kpi('Active clients', String(k.clients))}${kpi('Agents', String(k.agents), k.liveAgents === k.agents ? 'all live' : `${k.liveAgents} live · ${k.agents - k.liveAgents} onboarding`)}${kpi('Conversations', String(k.conversations), 'last 7 days')}${kpi('Messages', String(k.messages), 'last 7 days')}${kpi('Escalations', String(k.escalations), 'last 7 days')}</div>
 ${card('Money', 'activity', finance)}
 ${card('Clients', 'list', clients)}</div></div>`;
   const total = needs.reduce((s, c) => s + attentionOf(c), 0);
@@ -123,7 +123,7 @@ export function clientsPage(clients: ClientSummary[], fin: PlatformFinance, o: {
   const sorts = `<div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${CLIENT_SORTS.map((k) => `<a href="${link({ sort: k, page: 1 })}" class="${o.sort === k ? 'on' : ''}">${k[0]!.toUpperCase()}${k.slice(1)}</a>`).join('')}</div>`;
   const pager = r.pages > 1
     ? `<div class="item" style="justify-content:space-between">${r.page > 1 ? `<a href="${link({ page: r.page - 1 })}">‹ Previous</a>` : '<span></span>'}<span class="s">Page ${r.page} of ${r.pages}</span>${r.page < r.pages ? `<a href="${link({ page: r.page + 1 })}">Next ›</a>` : '<span></span>'}</div>` : '';
-  const content = `<div class="page"><div class="wrap" style="max-width:980px"><h1>Clients</h1>
+  const content = `<div class="page"><div class="wrap wide"><h1>Clients</h1>
 <form class="search" method="get" action="/console/clients"><input type="search" name="q" value="${esc(o.q)}" placeholder="Name, slug or agent" aria-label="Find a client">${o.sort !== 'activity' ? `<input type="hidden" name="sort" value="${esc(o.sort)}">` : ''}<button class="btn">Search</button></form>
 ${sorts}
 <section class="card">${r.rows.map((c) => clientRow(c, fin.clients.get(c.id), fin.fx, o.now)).join('') || `<div class="none">${o.q ? `No client matches “${esc(o.q)}”.` : 'No clients yet.'}</div>`}${pager}</section>
@@ -133,7 +133,7 @@ ${sorts}
 
 // ---------- one client: agents, costs, people ----------
 function clientShell(c: ClientSummary, tab: 'agents' | 'costs' | 'people', body: string, user: Viewer, version: string) {
-  const content = `<div class="page"><div class="wrap" style="max-width:980px">${clientHead({ slug: c.slug, name: c.name }, tab, user)}
+  const content = `<div class="page"><div class="wrap wide">${clientHead({ slug: c.slug, name: c.name }, tab, user)}
 <p class="sub-h" style="margin:-4px 0 18px">${statusPill(c.status)} · ${esc(c.timezone)}${user.operator ? ` · <code>${esc(c.slug)}</code>` : ''}</p>${body}</div></div>`;
   return shell(`${c.name} · ${tab[0]!.toUpperCase()}${tab.slice(1)}`, content, { nav: 'clients', user, version, poll: 60000 });
 }
@@ -285,7 +285,7 @@ ${o.user.operator && o.cost30 ? kpi('Cost', fmtMoney(o.cost30.total * fx), perCo
 ${o.user.operator && o.calls ? `<div class="note">${plural(o.calls.calls, 'Claude call')} · ${(o.calls.inputTokens / 1000).toFixed(0)}k tokens in, ${(o.calls.outputTokens / 1000).toFixed(0)}k out${o.costMonth ? ` · this month ${fmtMoney(o.costMonth.total * fx)} (Claude ${fmtMoney(o.costMonth.claude * fx)}, texts ${fmtMoney(o.costMonth.messaging * fx)}, number ${fmtMoney(o.costMonth.numbers * fx)})` : ''}</div>` : ''}
 ${o.recent.slice(0, 6).map((r) => `<a class="item" href="/console/c/${esc(r.firstConversationId)}">${avatar(r.personName ?? displayAddr(r.counterpart), { small: true })}<div style="min-width:0"><div class="t">${esc(r.personName ?? displayAddr(r.counterpart))}${needsAttention(r) ? ` <span class="pill warn">needs attention</span>` : ''}</div><div class="s" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc((r.lastBody ?? '').replace(/\s+/g, ' ').slice(0, 100))}</div></div><div class="r">${esc(fmtTime(r.lastAt, TZ, o.now))}</div></a>`).join('')}`;
 
-  const content = `<div class="page"><div class="wrap" style="max-width:980px">
+  const content = `<div class="page"><div class="wrap wide">
 <a class="crumb" href="${clientUrl(c.slug)}/agents">${ic('back')}${esc(c.name)}</a>
 <div class="agent-hero">${avatar(persona, { photo: a.hasPhoto ? `/p/${a.id}/avatar.jpg` : undefined }).replace('class="av"', 'class="av lg"')}<div><h1 class="serif" style="font-size:34px;line-height:1.1">${esc(persona)}</h1>
 <div class="s" style="color:var(--mute)">${esc(templateLabel(a.template))} for ${esc(c.name)} · ${statusPill(a.status)}${o.user.operator ? ` · <code>${esc(c.slug)}.${esc(a.slug)}</code>` : ''}</div></div></div>
