@@ -29,7 +29,7 @@ declare module 'fastify' {
   interface FastifyRequest { consoleUser?: { email: string; scope: Scope } }
 }
 
-const PUBLIC = new Set(['/console/login', '/console/auth', '/console/code', '/console/manifest.webmanifest', '/console/icon.png', '/console/icon-512.png', '/console/icon-rc-180.png', '/console/icon-rc-512.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
+const PUBLIC = new Set(['/console/login', '/console/auth', '/console/code', '/console/manifest.webmanifest', '/console/icon.png', '/console/icon-512.png', '/console/icon-rc2-180.png', '/console/icon-rc2-512.png', '/console/fonts/newsreader.woff2', '/console/fonts/newsreader-italic.woff2']);
 const html = (reply: FastifyReply, body: string, code = 200) =>
   reply.code(code).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin').send(body);
 
@@ -67,7 +67,7 @@ export async function consoleRoutes(app: FastifyInstance, deps: ConsoleDeps) {
 
   app.get('/console/manifest.webmanifest', async (_req, reply) => reply.header('content-type', 'application/manifest+json').send(MANIFEST));
   // Icons get a new file name whenever they change: phones cache them hard.
-  for (const [path, png] of [['/console/icon-rc-180.png', ICON_180], ['/console/icon-rc-512.png', ICON_512], ['/console/icon.png', ICON_180], ['/console/icon-512.png', ICON_512]] as const) {
+  for (const [path, png] of [['/console/icon-rc2-180.png', ICON_180], ['/console/icon-rc2-512.png', ICON_512], ['/console/icon.png', ICON_180], ['/console/icon-512.png', ICON_512]] as const) {
     app.get(path, async (_req, reply) => reply.header('content-type', 'image/png').header('cache-control', 'public, max-age=3600').send(png));
   }
 

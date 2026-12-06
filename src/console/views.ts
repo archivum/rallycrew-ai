@@ -46,7 +46,7 @@ a{color:var(--accent);text-decoration:none}button{font:inherit;cursor:pointer}
 .shell{display:flex;height:100vh;height:100dvh}
 .side{width:var(--side);flex:none;background:var(--sunk);color:var(--ink2);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:20px 14px}
 .brand{display:flex;align-items:center;gap:10px;padding:2px 8px 22px;color:var(--ink);font-weight:600}
-.brand .logo{width:32px;height:32px;border-radius:9px;background:var(--ink);display:grid;place-items:center;font-family:var(--serif);font-style:italic;font-size:14px;letter-spacing:-.01em;color:#fff;padding-right:1px}
+.brand .logo{width:32px;height:32px;border-radius:9px;background:var(--ink);display:grid;place-items:center;font-family:var(--serif);font-style:italic;font-size:14px;letter-spacing:-.01em;color:#fff;line-height:1;padding-top:.26em}
 .brand small{display:block;font-weight:400;color:var(--mute);font-size:12px;margin-top:-2px}
 .nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--ink2);font-weight:500;margin-bottom:2px}
 .nav a:hover{background:rgba(112,115,147,.08)}.nav a.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(16,16,26,.06),0 0 0 1px var(--line)}
@@ -182,7 +182,7 @@ interface ShellOpts { nav: Nav; user: string; version: string; attention?: numbe
 function head(title: string, extra = ''): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${esc(title)} · Rally Crew</title><meta name="robots" content="noindex"><meta name="theme-color" content="#fbfcfd">
-<link rel="manifest" href="/console/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/console/icon-rc-180.png"><link rel="icon" type="image/png" href="/console/icon-rc-180.png"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/console/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/console/icon-rc2-180.png"><link rel="icon" type="image/png" href="/console/icon-rc2-180.png"><meta name="apple-mobile-web-app-capable" content="yes">
 ${extra}<style>${CSS}</style></head>`;
 }
 
@@ -446,5 +446,5 @@ ${card('Problems (last 3 days)', 'alert', d.problems.map((p) => link(p.conversat
 
 export const MANIFEST = JSON.stringify({
   name: 'Rally Crew console', short_name: 'Rally Crew', start_url: '/console/today', scope: '/console', display: 'standalone',
-  background_color: '#fbfcfd', theme_color: '#fbfcfd', icons: [{ src: '/console/icon-rc-180.png', sizes: '180x180', type: 'image/png' }, { src: '/console/icon-rc-512.png', sizes: '512x512', type: 'image/png' }],
+  background_color: '#fbfcfd', theme_color: '#fbfcfd', icons: [{ src: '/console/icon-rc2-180.png', sizes: '180x180', type: 'image/png' }, { src: '/console/icon-rc2-512.png', sizes: '512x512', type: 'image/png' }],
 });
