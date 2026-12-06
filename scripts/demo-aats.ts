@@ -107,13 +107,13 @@ try {
   await db.query('BEGIN');
   await db.query(`SELECT set_config('rallycrew.actor', 'demo-aats', true), set_config('rallycrew.note', 'demo setup', true)`);
   const clientId = (await db.query<{ id: string }>(
-    `INSERT INTO clients (slug, legal_name, display_name, timezone) VALUES ('aats', 'Advanced Accounting & Tax Solutions Inc.', 'TaxAtoZ', 'America/Toronto')
+    `INSERT INTO clients (slug, legal_name, display_name, timezone) VALUES ('aats', 'Advanced Accounting & Tax Solutions Inc.', 'Advanced Accounting & Tax Solutions Inc.', 'America/Toronto')
      ON CONFLICT (slug) DO UPDATE SET legal_name = EXCLUDED.legal_name, display_name = EXCLUDED.display_name RETURNING id`,
   )).rows[0].id;
 
   // Profile and knowledge are only filled in when empty, so re-running never overwrites edits.
   const agentId = (await db.query<{ id: string }>(
-    `INSERT INTO agents (client_id, slug, template, config, knowledge) VALUES ($1, 'intake', 'intake', $2, $3)
+    `INSERT INTO agents (client_id, slug, template, config, knowledge, status) VALUES ($1, 'intake', 'intake', $2, $3, 'onboarding')
      ON CONFLICT (client_id, slug) DO UPDATE SET template = EXCLUDED.template,
        config = CASE WHEN agents.config = '{}'::jsonb THEN EXCLUDED.config ELSE agents.config END,
        knowledge = CASE WHEN agents.knowledge = '' THEN EXCLUDED.knowledge ELSE agents.knowledge END

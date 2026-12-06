@@ -32,7 +32,7 @@ try {
   )).rows[0].id;
 
   const agentId = (await db.query<{ id: string }>(
-    `INSERT INTO agents (client_id, slug, template, config, knowledge) VALUES ($1, 'ops', 'invoicing', $2, $3)
+    `INSERT INTO agents (client_id, slug, template, config, knowledge, status) VALUES ($1, 'ops', 'invoicing', $2, $3, 'onboarding')
      ON CONFLICT (client_id, slug) DO UPDATE SET template = EXCLUDED.template,
        config = CASE WHEN agents.config = '{}'::jsonb THEN EXCLUDED.config ELSE agents.config END,
        knowledge = CASE WHEN agents.knowledge = '' THEN EXCLUDED.knowledge ELSE agents.knowledge END
